@@ -9,5 +9,7 @@
   <ItemGroup>
     <ProjectReference Include="../bridge/foo_lx_bridge.csproj" />
     <Compile Include="QualityRegression.cs" />
+    <Compile Include="AppleQualityRegression.cs" />
+    <Compile Include="ArtistNavigationRegression.cs" />
   </ItemGroup>
 </Project>

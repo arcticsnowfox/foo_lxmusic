@@ -35,6 +35,8 @@ namespace LxMusic.Bridge.Online
             if (ReferenceEquals(platform, OnlinePlatform.Qq)) return SearchQq(type, clean, page, limit);
             if (ReferenceEquals(platform, OnlinePlatform.Netease)) return SearchNetease(type, clean, page, limit);
             if (platform == OnlinePlatform.Kugou) return SearchKugou(type, clean, page, limit);
+            if (platform == OnlinePlatform.Apple && ReferenceEquals(type, OnlineSearchType.Albums))
+                return AppleMusicCatalog.SearchAlbums(clean, page, limit);
             throw new InvalidOperationException("该站点目前支持单曲搜索");
         }
 
@@ -187,6 +189,8 @@ namespace LxMusic.Bridge.Online
             if (ReferenceEquals(collection.Platform, OnlinePlatform.Qq)) return QqAlbumTracks(collection, page);
             if (ReferenceEquals(collection.Platform, OnlinePlatform.Netease)) return NeteaseAlbumTracks(collection, page);
             if (collection.Platform == OnlinePlatform.Kugou) return KugouAlbumTracks(collection, page);
+            if (collection.Platform == OnlinePlatform.Apple)
+                return AppleMusicCatalog.AlbumTracks(collection, page, PageSize);
             throw new InvalidOperationException("该站点暂不支持专辑展开");
         }
 

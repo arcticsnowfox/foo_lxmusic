@@ -149,7 +149,9 @@ public:
             add(index);
             if (static_cast<int>(g_search_type) == index) selected_row = type.GetCount() - 1;
         };
-        if (site && site->collections) { add_collection(1); add_collection(2); add_collection(3); }
+        if (site && site->albums) add_collection(1);
+        if (site && site->artists) add_collection(2);
+        if (site && site->playlists) add_collection(3);
         if (site && site->featured) add_collection(4);
         if (site && site->rankings) add_collection(5);
         if (site && site->categories) add_collection(6);
@@ -1063,8 +1065,19 @@ static preferences_page_factory_t<preferences_page_lxmusic> g_preferences_page;
 } // namespace
 
 bool automatic_updates_enabled() { return g_auto_updates; }
+bool download_overrides_enabled() { return g_download_overrides; }
 bool use_fixed_search_playlist() { return g_fixed_search_playlist; }
 std::string fixed_search_playlist_name() { return g_fixed_search_playlist_name.get().c_str(); }
+DownloadDefaults saved_download_defaults() {
+    DownloadDefaults result;
+    result.folder = g_download_folder.get().is_empty() ? default_download_folder() : g_download_folder.get().c_str();
+    result.quality = g_download_quality.get().c_str();
+    result.naming_template = g_download_naming.get().c_str();
+    result.options.skip_failures = g_download_skip_failures;
+    result.options.cleanup_duplicates = g_download_cleanup;
+    result.options.workers = std::clamp(static_cast<int>(g_download_workers), 1, 16);
+    return result;
+}
 void show_component_preferences() { ui_control::get()->show_preferences(guid_preferences); }
 
 bool show_search_dialog(SearchOptions& options, const std::vector<SourceOption>& sources) {

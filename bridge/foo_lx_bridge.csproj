@@ -28,6 +28,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Resources\console-preload.js" LogicalName="LxMusic.Resources.console-preload.js" />
     <EmbeddedResource Include="Resources\user-api-preload.js" LogicalName="LxMusic.Resources.user-api-preload.js" />
+    <EmbeddedResource Include="Native\bin\temari.dll" LogicalName="LxMusic.Native.temari.dll" Condition="Exists('Native\bin\temari.dll')" />
   </ItemGroup>
 
   <Target Name="EmbedBridgeDependencies" BeforeTargets="AssignTargetPaths" DependsOnTargets="ResolveReferences">

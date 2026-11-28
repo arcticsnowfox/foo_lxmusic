@@ -9,12 +9,99 @@ namespace LxMusic.Bridge.Online
 {
     public static class ArtistCatalog
     {
+        internal static OnlineCollection FromTrack(OnlineTrack track,
+            Func<OnlinePlatform, string, int, int, OnlineCollectionPage> search = null)
+        {
+            if (track?.Platform == null || !track.Platform.SupportsArtists)
+                throw new InvalidOperationException("该站点暂不支持歌手浏览");
+            var info = OnlineMusicRepository.SafeParse(track.MusicInfoJson);
+            var artists = info["artists"] as JArray ?? info["singer"] as JArray ?? new JArray();
+            var first = artists.OfType<JObject>().FirstOrDefault();
+            var id = first == null ? string.Empty : ReferenceEquals(track.Platform, OnlinePlatform.Qq)
+                ? Value(first, "mid", "singermid") : Value(first, "id", "artistId", "author_id", "singerid");
+            if (id.Length == 0) id = Value(info, "artistId", "singerId", "singermid");
+            // Kugou search returns SingerId as an array, including for solo songs.
+            // Older payloads can carry that array serialized inside a string.
+            if (id.StartsWith("[", StringComparison.Ordinal))
+            {
+                try { id = JArray.Parse(id).FirstOrDefault()?.ToString().Trim() ?? string.Empty; }
+                catch (JsonException) { id = string.Empty; }
+            }
+            if (!System.Text.RegularExpressions.Regex.IsMatch(id, "^[A-Za-z0-9_-]+$")) id = string.Empty;
+            var name = first == null ? string.Empty : Value(first, "name", "artistName", "author_name");
+            if (name.Length == 0) name = (track.Artist ?? string.Empty).Split('、', ';', '；').First().Trim();
+            if (id.Length > 0 && id != "0")
+                return new OnlineCollection { Platform = track.Platform, Id = id, Title = name,
+                    Kind = OnlineCollectionKind.Category, Subtitle = "歌手" };
+            if (name.Length == 0) throw new InvalidOperationException("当前歌曲没有歌手信息");
+            var matches = (search ?? Search)(track.Platform, name, 1, 30).Collections
+                .Where(item => string.Equals(item.Title?.Trim(), name, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (matches.Count != 1)
+                throw new InvalidOperationException("无法唯一确定歌手“" + name + "”，请先搜索并选择歌手");
+            return matches[0];
+        }
+
+        public static OnlineCollectionPage Albums(OnlineCollection artist, int page, int limit)
+        {
+            if (ReferenceEquals(artist.Platform, OnlinePlatform.Apple)) return AppleMusicCatalog.ArtistAlbums(artist, page, limit);
+            JObject root;
+            JArray rows;
+            int? total;
+            if (ReferenceEquals(artist.Platform, OnlinePlatform.Qq))
+            {
+                root = Json("https://u.y.qq.com/cgi-bin/musicu.fcg", "https://y.qq.com/", new JObject
+                {
+                    ["comm"] = new JObject { ["ct"] = 24, ["cv"] = 0 },
+                    ["req"] = new JObject
+                    {
+                        ["module"] = "music.musichallAlbum.AlbumListServer", ["method"] = "GetAlbumList",
+                        ["param"] = new JObject { ["singerMid"] = artist.Id, ["order"] = 1,
+                            ["begin"] = (page - 1) * limit, ["num"] = limit }
+                    }
+                });
+                if (root.SelectToken("req.code")?.Value<int>() != 0) throw new InvalidOperationException("QQ音乐歌手专辑读取失败");
+                rows = root.SelectToken("req.data.albumList") as JArray ?? new JArray();
+                total = root.SelectToken("req.data.total")?.Value<int>();
+            }
+            else if (ReferenceEquals(artist.Platform, OnlinePlatform.Netease))
+            {
+                root = Json(OnlineHttp.Query("https://music.163.com/api/artist/albums/" + Uri.EscapeDataString(artist.Id),
+                    new Dictionary<string, object> { ["offset"] = (page - 1) * limit, ["limit"] = limit }), "https://music.163.com/");
+                if (root.Value<int?>("code") != 200) throw new InvalidOperationException("网易云音乐歌手专辑读取失败");
+                rows = root["hotAlbums"] as JArray ?? new JArray();
+                total = root.SelectToken("artist.albumSize")?.Value<int>();
+            }
+            else if (ReferenceEquals(artist.Platform, OnlinePlatform.Kugou))
+            {
+                root = Json(OnlineHttp.Query("https://mobiles.kugou.com/api/v3/singer/album",
+                    new Dictionary<string, object> { ["singerid"] = artist.Id, ["page"] = page,
+                        ["pagesize"] = limit }), "https://www.kugou.com/");
+                rows = root.SelectToken("data.info") as JArray ?? new JArray();
+                total = root.SelectToken("data.total")?.Value<int>();
+            }
+            else throw new InvalidOperationException("该站点暂不支持歌手专辑");
+            var albums = rows.OfType<JObject>().Select(item =>
+            {
+                var id = Value(item, "albumMid", "albumid", "id");
+                var title = Value(item, "albumName", "albumname", "name");
+                if (id.Length == 0 || title.Length == 0) return null;
+                return new OnlineCollection { Platform = artist.Platform, Id = id, Title = TextUtil.HtmlDecode(title),
+                    Subtitle = artist.Title, Kind = OnlineCollectionKind.Album,
+                    TrackCount = item.Value<int?>("songcount") ?? item.Value<int?>("size") ?? item.Value<int?>("totalNum") ?? 0,
+                    ArtworkUrl = artist.Platform == OnlinePlatform.Qq ? "https://y.gtimg.cn/music/photo_new/T002R500x500M000" + id + ".jpg" :
+                        Value(item, "picUrl", "imgurl").Replace("{size}", "400") };
+            }).Where(item => item != null).ToList();
+            return new OnlineCollectionPage { Collections = albums }.WithPagination(page, limit, total, rows.Count);
+        }
+
         public static OnlineCollectionPage Search(OnlinePlatform platform, string query, int page, int limit)
         {
             if (string.IsNullOrWhiteSpace(query)) throw new InvalidOperationException("请输入歌手名");
             if (ReferenceEquals(platform, OnlinePlatform.Qq)) return SearchQq(query, page, limit);
             if (ReferenceEquals(platform, OnlinePlatform.Netease)) return SearchNetease(query, page, limit);
             if (ReferenceEquals(platform, OnlinePlatform.Kugou)) return SearchKugou(query, page, limit);
+            if (ReferenceEquals(platform, OnlinePlatform.Apple))
+                return AppleMusicCatalog.SearchArtists(query, page, limit);
             throw new InvalidOperationException("该站点暂不支持歌手搜索");
         }
 
@@ -23,6 +110,8 @@ namespace LxMusic.Bridge.Online
             if (ReferenceEquals(artist.Platform, OnlinePlatform.Qq)) return QqTracks(artist, page, limit);
             if (ReferenceEquals(artist.Platform, OnlinePlatform.Netease)) return NeteaseTracks(artist, page, limit);
             if (ReferenceEquals(artist.Platform, OnlinePlatform.Kugou)) return KugouTracks(artist, page, limit);
+            if (ReferenceEquals(artist.Platform, OnlinePlatform.Apple))
+                return AppleMusicCatalog.ArtistTracks(artist, page, limit);
             throw new InvalidOperationException("该站点暂不支持读取歌手歌曲");
         }
 
@@ -120,10 +209,15 @@ namespace LxMusic.Bridge.Online
 
         private static OnlineSearchPage NeteaseTracks(OnlineCollection artist, int page, int limit)
         {
-            var root = Json("https://music.163.com/api/v1/artist/" + Uri.EscapeDataString(artist.Id), "https://music.163.com/");
-            var list = root["hotSongs"] as JArray ?? root["songs"] as JArray ?? new JArray();
-            var all = list.OfType<JObject>().Select(OnlineMusicRepository.ParseNeteaseTrack).Where(item => item != null).ToList();
-            return Slice(all, page, limit);
+            var root = Json(OnlineHttp.Query("https://music.163.com/api/v1/artist/songs", new Dictionary<string, object>
+            {
+                ["id"] = artist.Id, ["offset"] = (page - 1) * limit, ["limit"] = limit, ["order"] = "hot"
+            }), "https://music.163.com/");
+            if (root.Value<int?>("code") != 200) throw new InvalidOperationException("网易云音乐歌手歌曲读取失败");
+            var list = root["songs"] as JArray ?? new JArray();
+            return new OnlineSearchPage { Tracks = list.OfType<JObject>().Select(OnlineMusicRepository.ParseNeteaseTrack)
+                .Where(item => item != null).ToList() }.WithPagination(page, limit,
+                    root.Value<int?>("total"), list.Count, root.Value<bool?>("more"));
         }
 
         private static OnlineSearchPage KugouTracks(OnlineCollection artist, int page, int limit)
@@ -147,8 +241,7 @@ namespace LxMusic.Bridge.Online
         }
 
         private static OnlineSearchPage Page(List<OnlineTrack> tracks, int page, int limit, int total) =>
-            new OnlineSearchPage { Tracks = tracks, Page = Math.Max(1, page), Total = total,
-                HasNext = (long)Math.Max(1, page) * limit < total };
+            new OnlineSearchPage { Tracks = tracks }.WithPagination(page, limit, total, tracks.Count);
 
         private static JObject Json(string url, string referer, JObject body = null)
         {

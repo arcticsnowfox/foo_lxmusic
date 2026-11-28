@@ -15,7 +15,7 @@ $bridgePackageFiles = @(
     'foo_lx_bridge.exe',
     'foo_lx_bridge.exe.config'
 )
-$version = '0.1.18'
+$version = '0.1.20'
 
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 if (-not (Test-Path -LiteralPath $vswhere)) { throw '找不到 Visual Studio Installer (vswhere.exe)' }
@@ -24,6 +24,8 @@ if ([string]::IsNullOrWhiteSpace($vsRoot)) { throw '找不到带 C++ 工具链�
 $msbuild = Join-Path $vsRoot 'MSBuild\Current\Bin\MSBuild.exe'
 
 if (-not $SkipBuild) {
+    & (Join-Path $projectRoot 'bridge\build-temari.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'Apple Music Temari 原生组件构建失败' }
     $privateEndpoint = $env:LX_UPDATE_ENDPOINT
     if ([string]::IsNullOrWhiteSpace($privateEndpoint) -and (Test-Path -LiteralPath $privateEndpointFile)) {
         $privateEndpoint = (Get-Content -LiteralPath $privateEndpointFile -Raw).Trim()
@@ -67,9 +69,9 @@ namespace LxMusic.Bridge.Online
         if (Test-Path -LiteralPath $privateEndpointSource) { Remove-Item -LiteralPath $privateEndpointSource -Force }
     }
 
-    & $msbuild (Join-Path $projectRoot 'foo_lxmusic.vcxproj') /m /t:Build /p:Configuration=Release /p:Platform=Win32 "/p:PlatformToolset=$PlatformToolset" /v:minimal
+    & $msbuild (Join-Path $projectRoot 'foo_lxmusic.vcxproj') /m /t:Rebuild /p:Configuration=Release /p:Platform=Win32 "/p:PlatformToolset=$PlatformToolset" /v:minimal
     if ($LASTEXITCODE -ne 0) { throw 'Win32 插件编译失败' }
-    & $msbuild (Join-Path $projectRoot 'foo_lxmusic.vcxproj') /m /t:Build /p:Configuration=Release /p:Platform=x64 "/p:PlatformToolset=$PlatformToolset" /v:minimal
+    & $msbuild (Join-Path $projectRoot 'foo_lxmusic.vcxproj') /m /t:Rebuild /p:Configuration=Release /p:Platform=x64 "/p:PlatformToolset=$PlatformToolset" /v:minimal
     if ($LASTEXITCODE -ne 0) { throw 'x64 插件编译失败' }
 }
 
@@ -103,6 +105,22 @@ function New-ComponentPackage {
     Copy-Item -LiteralPath (Join-Path $projectRoot 'LICENSE'), (Join-Path $projectRoot 'THIRD_PARTY_NOTICES.md') -Destination $stageDir
     Copy-Item -LiteralPath (Join-Path $projectRoot 'bridge\LICENSE') -Destination (Join-Path $stageDir 'BRIDGE-LICENSE.txt')
     Copy-Item -LiteralPath (Join-Path $projectRoot 'licenses') -Destination (Join-Path $stageDir 'licenses') -Recurse
+
+    $forbiddenExtensions = @(
+        '.pdb', '.obj', '.ilk', '.lib', '.exp', '.log', '.tmp', '.part', '.bak',
+        '.vcxproj', '.csproj', '.sln', '.user', '.suo'
+    )
+    $inspectionRoot = [IO.Path]::GetFullPath($stageDir).TrimEnd('\') + '\'
+    foreach ($file in Get-ChildItem -LiteralPath $stageDir -File -Recurse) {
+        $relative = [IO.Path]::GetFullPath($file.FullName).Substring($inspectionRoot.Length).Replace('\', '/')
+        if ($forbiddenExtensions -contains $file.Extension.ToLowerInvariant()) {
+            throw "安装包包含无关文件：$relative"
+        }
+        if ($file.Extension.Equals('.config', [StringComparison]::OrdinalIgnoreCase) -and
+            $relative -ne 'foo_lx_bridge.exe.config') {
+            throw "安装包包含无关配置：$relative"
+        }
+    }
 
     $packagePath = Join-Path $distDir "foo_lxmusic-$version-$HostLabel-$Architecture.fb2k-component"
     if (Test-Path -LiteralPath $packagePath) { Remove-Item -LiteralPath $packagePath -Force }

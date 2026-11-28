@@ -71,6 +71,33 @@ static class AlbumDownloadRegression
         Check(DownloadFileNaming.Preview("{曲名}", OnlineQuality.High).EndsWith(".mp3"), "MP3 preview wrong");
     }
 
+    static void TestLocalMediaDownload()
+    {
+        var profile = Path.Combine(root, "local-media-profile");
+        LxMusic.Bridge.AppPaths.Initialize(profile);
+        var cache = Path.Combine(profile, "apple-audio");
+        var output = Path.Combine(root, "local-media-output");
+        Directory.CreateDirectory(cache);
+        var bytes = Encoding.ASCII.GetBytes("fixture-decrypted-apple-audio");
+        var source = Path.Combine(cache, "fixture.m4a");
+        File.WriteAllBytes(source, bytes);
+        long last = 0, total = 0;
+        var saved = OnlineDownloader.Download(new Uri(source).AbsoluteUri, output, "saved.m4a",
+            (received, length) => { last = received; total = length; }, CancellationToken.None);
+        Check(File.ReadAllBytes(saved).SequenceEqual(bytes) && last == bytes.Length && total == bytes.Length,
+            "local Apple playback cache was not copied as a download");
+        var native = OnlineDownloader.Download(source, output, "saved-native.m4a",
+            null, CancellationToken.None);
+        Check(File.ReadAllBytes(native).SequenceEqual(bytes),
+            "native Apple playback cache path was not copied as a download");
+
+        var outside = Path.Combine(root, "outside.bin");
+        File.WriteAllText(outside, "must not be copied");
+        Fails(() => OnlineDownloader.Download(new Uri(outside).AbsoluteUri, output, "escape.bin",
+            null, CancellationToken.None), "arbitrary local file was accepted as Apple playback cache");
+        Check(!File.Exists(Path.Combine(output, "escape.bin")), "rejected local file left an output copy");
+    }
+
     static string Encode(string text) => Convert.ToBase64String(Encoding.UTF8.GetBytes(text)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
     static string Decode(string text) { text = text.Replace('-', '+').Replace('_', '/'); return Encoding.UTF8.GetString(Convert.FromBase64String(text.PadRight((text.Length + 3) / 4 * 4, '='))); }
     static string[][] Bridge(string profile, int expectedExit, params string[] args)
@@ -290,6 +317,7 @@ lx.send(lx.EVENT_NAMES.inited,{sources:{tx:{type:'music',actions:['musicUrl'],qu
         {
             TestPlanningAndCovers();
             TestNaming();
+            TestLocalMediaDownload();
             TestNamingBridge();
             TestTransfers();
             TestDuplicateCleanup();

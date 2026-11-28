@@ -206,10 +206,15 @@ std::string site_label(const std::string& site) {
     if (site == "kuwo") return "酷我音乐";
     if (site == "migu") return "咪咕音乐";
     if (site == "qishui") return "汽水音乐";
+    if (site == "am" || site == "apple") return "Apple Music";
     return site;
 }
 
 std::string search_playlist_name(const SearchOptions& options) {
+    if (options.type == "artist_tracks" || options.type == "artist_albums") {
+        const auto artist = decode_payload(options.keyword);
+        return "LX " + artist.get(pf_title) + (options.type == "artist_albums" ? " - 所有专辑" : " - 所有歌曲");
+    }
     auto name = "LX " + site_label(options.site) + " " + type_label(options.type);
     return options.keyword.empty() ? name : name + " - " + options.keyword;
 }
@@ -223,7 +228,11 @@ void fetch_search_page(async_state& state, const SearchOptions& options, int pag
             std::to_string(number), "30", options.quality, options.source }, abort);
         auto items = bridge_items(result);
         if (items.empty()) return false;
-        state.page = search_page_from_bridge(result, options, number);
+        auto resolved_options = options;
+        for (const auto& line : result.lines)
+            if (line.fields.size() == 2 && line.fields[0] == "ARTIST")
+                resolved_options.keyword = line.fields[1];
+        state.page = search_page_from_bridge(result, resolved_options, number);
         state.result = std::move(result);
         state.items = std::move(items);
         return true;
@@ -279,7 +288,10 @@ std::vector<SourceOption> source_options(const BridgeResult& result) {
                 SourceSite site;
                 site.id = f[2];
                 site.label = base64url_decode(f[3]);
-                site.collections = f[4].find("album") != std::string::npos;
+                site.albums = f[4].find("album") != std::string::npos;
+                site.artists = f[4].find("artist") != std::string::npos;
+                site.playlists = f[4].find("playlist") != std::string::npos;
+                site.collections = site.albums || site.artists || site.playlists;
                 site.searchable = f[4] != "unavailable";
                 site.featured = f[4].find("featured") != std::string::npos;
                 site.rankings = f[4].find("rankings") != std::string::npos;
@@ -1043,6 +1055,35 @@ void command_lyrics(metadb_handle_list_cref items) {
         }, true);
 }
 
+void command_track_artist(metadb_handle_list_cref items, bool albums) {
+    if (items.get_count() != 1) return;
+    std::string encoded;
+    Payload payload;
+    if (!uri_to_payload(items[0]->get_path(), encoded, &payload) || !can_browse_track_artist(payload)) return;
+    const auto origin = capture_navigation_origin(items);
+    SearchOptions options;
+    options.site = payload.get(pf_platform_id);
+    options.type = albums ? "artist_albums" : "artist_tracks";
+    options.keyword = encoded;
+    options.quality = payload.get(pf_preferred_quality).empty() ? "flac" : payload.get(pf_preferred_quality);
+    run_task("读取歌手目录",
+        [options](async_state& state, threaded_process_status&, abort_callback& abort) {
+            auto selected = options;
+            const auto sources = source_options(run_bridge({ "source-options" }, abort));
+            for (const auto& source : sources) if (source.active) selected.source = source.id;
+            if (selected.source.empty()) throw std::runtime_error("请先选择在线音源");
+            fetch_search_page(state, selected, 1, abort);
+        },
+        [origin](async_state& state) {
+            const auto title = search_playlist_name(state.page.options);
+            if (has_collection_results(state.items)) show_collection_browser(state.items, title, &state.page, origin);
+            else {
+                add_expanded_payloads(state.items, title, origin);
+                mark_search_page(playlist_manager::get()->get_active_playlist(), state.page);
+            }
+        }, true);
+}
+
 void command_expand(metadb_handle_list_cref items) {
     struct request { std::string payload, quality, title; };
     std::vector<request> requests;
@@ -1080,6 +1121,62 @@ void command_expand(metadb_handle_list_cref items) {
         }, true);
 }
 
+void command_download_single(const std::string& payload, const DialogOrigin& origin,
+    DownloadDefaults defaults) {
+    const auto show_error = [origin](const char* message) {
+        ::MessageBoxW(origin.owner(), pfc::stringcvt::string_wide_from_utf8(message),
+            L"LX 在线音乐", MB_OK | MB_ICONERROR);
+        origin.restore();
+    };
+    if (defaults.folder.empty()) {
+        show_error("未设置默认下载目录，请先在 LX 在线音乐设置中选择目录。");
+        return;
+    }
+    const auto output = defaults.folder;
+    auto state = std::make_shared<async_state>();
+    auto task = threaded_process_callback_lambda::create(
+        threaded_process_callback_lambda::on_init_t{},
+        [state, payload, output, defaults](threaded_process_status& status, abort_callback& abort) {
+            status.set_item("正在解析在线歌曲…");
+            status.set_progress(0);
+            status.set_progress_secondary(0);
+            try {
+                const auto skip = defaults.options.skip_failures ? "1" : "0";
+                const auto cleanup = defaults.options.cleanup_duplicates ? "1" : "0";
+                state->result = run_bridge({ "download-single", payload, base64url_encode_text(output),
+                    defaults.quality, base64url_encode_text(defaults.naming_template), skip, cleanup },
+                    abort, [&status](const BridgeLine& line) { update_download_progress(status, line); });
+            } catch (const exception_aborted&) {
+                throw;
+            } catch (const std::exception& ex) {
+                state->error = ex.what();
+            } catch (...) {
+                state->error = "单曲下载发生未知错误";
+            }
+        },
+        [state, output, origin](threaded_process_callback::ctx_t, bool was_aborted) {
+            origin.after_task([state, output, was_aborted](HWND owner) {
+                if (was_aborted) return;
+                if (!state->error.empty()) {
+                    ::MessageBoxW(owner, pfc::stringcvt::string_wide_from_utf8(state->error.c_str()),
+                        L"LX 歌曲下载失败", MB_OK | MB_ICONERROR);
+                    return;
+                }
+                auto message = bridge_message(state->result, "DONE");
+                if (message.empty()) message = "歌曲下载完成。";
+                show_download_complete(message, output, owner);
+            });
+        });
+    try {
+        threaded_process::g_run_modeless(task,
+            threaded_process::flag_show_abort | threaded_process::flag_show_progress |
+            threaded_process::flag_show_item | threaded_process::flag_no_focus,
+            core_api::get_main_window(), "LX 下载歌曲");
+    } catch (const std::exception& ex) {
+        show_error(ex.what());
+    }
+}
+
 void command_download(metadb_handle_list_cref items, const SearchPage* search_context, const DialogOrigin& origin) {
     const auto show_error = [origin](const char* title, const char* message) {
         ::MessageBoxW(origin.owner(), pfc::stringcvt::string_wide_from_utf8(message),
@@ -1104,6 +1201,31 @@ void command_download(metadb_handle_list_cref items, const SearchPage* search_co
     if (payloads.empty() && !options.can_all_pages) {
         show_error("LX 批量下载", "请选择 LX 在线歌曲、专辑或榜单搜索结果。");
         return;
+    }
+    if (payloads.size() == 1 && !options.all_pages) {
+        bool single_track = false;
+        try {
+            single_track = decode_payload(payloads.front()).is_track();
+        } catch (...) {}
+        if (single_track) {
+            auto defaults = saved_download_defaults();
+            if (download_overrides_enabled()) {
+                std::string folder, quality, naming_template;
+                DownloadOptions overrides;
+                if (!show_download_dialog(payloads, folder, quality, naming_template,
+                    overrides, origin.owner())) {
+                    origin.restore();
+                    return;
+                }
+                defaults.folder = folder;
+                defaults.quality = quality;
+                defaults.naming_template = naming_template;
+                defaults.options = overrides;
+                origin.restore();
+            }
+            command_download_single(payloads.front(), origin, defaults);
+            return;
+        }
     }
 
     std::string last_folder, quality, naming_template;
@@ -1350,12 +1472,15 @@ static const GUID guid_context_quality_320k = { 0xa1e2c302, 0x5b4f, 0x4d8a,{ 0xb
 static const GUID guid_context_quality_flac = { 0xa1e2c303, 0x5b4f, 0x4d8a,{ 0xb3, 0x12, 0x7e, 0xf4, 0x00, 0x9a, 0xc1, 0x03 } };
 static const GUID guid_context_quality_flac24 = { 0xa1e2c304, 0x5b4f, 0x4d8a,{ 0xb3, 0x12, 0x7e, 0xf4, 0x00, 0x9a, 0xc1, 0x04 } };
 static const GUID guid_context_copy_link = { 0x85d64b49, 0xc949, 0x409d,{ 0xa6, 0x8a, 0x5e, 0x31, 0xc5, 0x94, 0xef, 0x17 } };
+static const GUID guid_context_artist_tracks = { 0x85d64b4a, 0xc949, 0x409d,{ 0xa6, 0x8a, 0x5e, 0x31, 0xc5, 0x94, 0xef, 0x18 } };
+static const GUID guid_context_artist_albums = { 0x85d64b4b, 0xc949, 0x409d,{ 0xa6, 0x8a, 0x5e, 0x31, 0xc5, 0x94, 0xef, 0x19 } };
 
 static contextmenu_group_popup_factory g_context_group(guid_context_group, contextmenu_groups::root, "LX 在线音乐", 0);
 
 class context_commands : public contextmenu_item_simple {
 public:
-    enum { lyrics, expand, download, quality_128k, quality_320k, quality_flac, quality_flac24, copy_link, count };
+    enum { lyrics, expand, download, quality_128k, quality_320k, quality_flac, quality_flac24, copy_link,
+        artist_tracks, artist_albums, count };
     GUID get_parent() override { return guid_context_group; }
     unsigned get_num_items() override { return count; }
     void get_item_name(unsigned index, pfc::string_base& out) override {
@@ -1367,7 +1492,9 @@ public:
             "切换音质: 320K",
             "切换音质: FLAC",
             "切换音质: Hi-Res / 24bit",
-            "复制播放直链"
+            "复制播放直链",
+            "查看当前歌手的所有歌曲",
+            "查看当前歌手的所有专辑"
         };
         if (index < count) out = values[index];
     }
@@ -1375,7 +1502,8 @@ public:
         static const GUID values[] = {
             guid_context_lyrics, guid_context_expand, guid_context_download,
             guid_context_quality_128k, guid_context_quality_320k,
-            guid_context_quality_flac, guid_context_quality_flac24, guid_context_copy_link
+            guid_context_quality_flac, guid_context_quality_flac24, guid_context_copy_link,
+            guid_context_artist_tracks, guid_context_artist_albums
         };
         return index < count ? values[index] : pfc::guid_null;
     }
@@ -1388,7 +1516,9 @@ public:
             "切换所选歌曲为 320K 音质并续播。",
             "切换所选歌曲为 FLAC 音质并续播。",
             "切换所选歌曲为 Hi-Res / 24bit 音质并续播。",
-            "使用当前音源解析所选歌曲并复制播放地址。"
+            "使用当前音源解析所选歌曲并复制播放地址。",
+            "查看所选单曲的歌手目录，可翻页浏览所有歌曲。",
+            "查看所选单曲的歌手目录，可翻页浏览所有专辑。"
         };
         if (index >= count) return false;
         out = values[index]; return true;
@@ -1402,10 +1532,22 @@ public:
         else if (index == quality_flac) command_switch_quality(data, "flac");
         else if (index == quality_flac24) command_switch_quality(data, "flac24bit");
         else if (index == copy_link) command_copy_link(data);
+        else if (index == artist_tracks || index == artist_albums) command_track_artist(data, index == artist_albums);
     }
     bool context_get_display(unsigned index, metadb_handle_list_cref data, pfc::string_base& out,
         unsigned& flags, const GUID& caller) override {
         if (data.get_count() == 0) return false;
+        if (index == artist_tracks || index == artist_albums) {
+            if (data.get_count() != 1) return false;
+            std::string encoded;
+            Payload payload;
+            try {
+                if (!uri_to_payload(data[0]->get_path(), encoded, &payload) || !can_browse_track_artist(payload)) return false;
+            } catch (...) { return false; }
+            out = track_artist_menu_label(payload, index == artist_albums).c_str();
+            flags = 0;
+            return true;
+        }
         if (index == copy_link && (data.get_count() != 1 || !has_kind(data, false))) return false;
         bool navigation_only = true;
         for (t_size i = 0; i < data.get_count(); ++i) {
@@ -1436,9 +1578,36 @@ public:
             flags = 0;
             return true;
         }
+        if (index == download && data.get_count() == 1 && has_kind(data, false) && !has_kind(data, true)) {
+            out = "下载歌曲…";
+            flags = 0;
+            return true;
+        }
         if (index == download && !has_kind(data, false)) return false;
-        // Quality switch items: only show for LX tracks
-        if (index >= quality_128k && index <= quality_flac24 && !has_kind(data, false)) return false;
+        // Quality switch items follow the qualities carried by every selected
+        // track. Apple must not offer tiers absent from its catalog metadata.
+        if (index >= quality_128k && index <= quality_flac24) {
+            static const char* qualities[] = { "128k", "320k", "flac", "flac24bit" };
+            const auto quality = qualities[index - quality_128k];
+            bool all_apple = true;
+            for (t_size i = 0; i < data.get_count(); ++i) {
+                std::string encoded;
+                Payload payload;
+                try {
+                    if (!uri_to_payload(data[i]->get_path(), encoded, &payload) ||
+                        !payload.is_track() || !payload_supports_quality(payload, quality)) return false;
+                    const auto& site = payload.get(pf_platform_id);
+                    if (site != "am" && site != "apple") all_apple = false;
+                } catch (...) { return false; }
+            }
+            if (all_apple) {
+                static const char* labels[] = { "切换格式: AAC 128K", "切换格式: AAC 256K",
+                    "切换格式: ALAC 无损", "切换格式: ALAC Hi-Res / 24bit" };
+                out = labels[index - quality_128k];
+                flags = 0;
+                return true;
+            }
+        }
         return contextmenu_item_simple::context_get_display(index, data, out, flags, caller);
     }
 };

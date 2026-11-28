@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include <charconv>
 #include <cstring>
+#include <sstream>
 
 namespace lxmusic {
 
@@ -184,6 +185,46 @@ bool has_collection_results(const std::vector<std::string>& items) {
     return std::any_of(items.begin(), items.end(), [](const std::string& encoded) {
         return decode_payload(encoded).is_collection();
     });
+}
+
+bool can_browse_track_artist(const Payload& payload) {
+    const auto& site = payload.get(pf_platform_id);
+    return payload.is_track() && !payload.get(pf_artist).empty() &&
+        (site == "qq" || site == "kugou" || site == "netease" || site == "am" || site == "apple");
+}
+
+std::string track_artist_menu_label(const Payload& payload, bool albums) {
+    auto artist = payload.get(pf_artist);
+    // Match the first credited artist used by the catalog resolver.
+    auto end = artist.find("、");
+    end = std::min(end, artist.find(';'));
+    end = std::min(end, artist.find("；"));
+    if (end != std::string::npos) artist.resize(end);
+    return "查看" + artist + (albums ? "的所有专辑" : "的所有歌曲");
+}
+
+bool payload_supports_quality(const Payload& payload, const std::string& quality) {
+    const auto& available = payload.get(pf_qualities);
+    if (available.empty()) return true;
+    const auto matches = [&](std::initializer_list<const char*> values) {
+        std::istringstream stream(available);
+        std::string token;
+        while (std::getline(stream, token, ',')) {
+            const auto first = token.find_first_not_of(" \t");
+            const auto last = token.find_last_not_of(" \t");
+            if (first == std::string::npos) continue;
+            token = token.substr(first, last - first + 1);
+            for (const char* value : values)
+                if (_stricmp(token.c_str(), value) == 0) return true;
+        }
+        return false;
+    };
+    if (quality == "128k") return matches({ "128k", "128", "standard" });
+    if (quality == "320k") return matches({ "320k", "320", "high", "exhigh" });
+    if (quality == "flac") return matches({ "flac", "lossless" });
+    if (quality == "flac24bit" || quality == "hires")
+        return matches({ "hires", "flac24bit", "flac24", "24bit" });
+    return matches({ quality.c_str() });
 }
 
 std::string payload_to_uri(const std::string& encoded) {

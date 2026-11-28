@@ -31,7 +31,9 @@ namespace LxMusic.Bridge.Online
         internal string Fetch(OnlineTrack wanted)
         {
             var platform = wanted.Platform?.Id;
-            var direct = Try(() => platform == "netease" ? NeteaseLyric(wanted.Id) : platform == "qq" ? QqLyric(wanted.Id) : null);
+            var direct = Try(() => platform == "netease" ? NeteaseLyric(wanted.Id) :
+                platform == "qq" ? QqLyric(wanted.Id) :
+                platform == "am" ? AppleMusicCatalog.Lyric(wanted.Id) : null);
             if (IsTimed(direct)) return direct;
             var query = string.Join(" ", new[] { wanted.Title, wanted.Artist }.Where(value => !string.IsNullOrWhiteSpace(value)));
 

@@ -87,6 +87,23 @@ static class QualityRegression
             .First() == "128k", "explicit low-quality preference was ignored");
         Check(OnlineMusicRepository.QualityTokensFor(OnlineQuality.Lossless, new List<string> { "unknown" }).Count == 0,
             "unrecognized source quality was accepted");
+        var appleTrack = new OnlineTrack
+        {
+            Platform = OnlinePlatform.Apple,
+            AvailableQualities = new List<OnlineQuality>
+            {
+                OnlineQuality.High, OnlineQuality.Lossless, OnlineQuality.Premium
+            }
+        };
+        Check(Program.SearchQualityForTrack(appleTrack, "flac") == "320k",
+            "Apple search did not choose the interoperable AAC default");
+        var appleLosslessOnly = new OnlineTrack
+        {
+            Platform = OnlinePlatform.Apple,
+            AvailableQualities = new List<OnlineQuality> { OnlineQuality.Lossless }
+        };
+        Check(Program.SearchQualityForTrack(appleLosslessOnly, "flac") == "flac",
+            "Apple search ignored its only declared quality");
     }
 
     static void TestConsole()
@@ -521,6 +538,48 @@ lx.send(lx.EVENT_NAMES.inited,{sources:{tx:{type:'music',actions:['musicUrl','mu
 
     static void TestCatalogs(bool live)
     {
+        Check(OnlinePlatform.FromId("am") == OnlinePlatform.Apple &&
+            OnlinePlatform.FromId("apple") == OnlinePlatform.Apple,
+            "Apple Music aliases were not recognized");
+        Check(OnlineCatalogBrowser.Capabilities(OnlinePlatform.Apple) == "track,album,artist",
+            "Apple Music exposed unsupported playlist, ranking or category entries");
+        var appleBackend = new StoredOnlineSource
+        {
+            Script = "const API_URL = \"https://backend.example\";\nconst API_KEY = \"fixture-key\";"
+        };
+        Check(AppleHlsPlayback.CanResolve(appleBackend), "Apple playback backend signature was not recognized");
+        Check(AppleHlsPlayback.ShouldExposeSite(
+                new OnlineSourceState { Name = "ikun音源", Descriptor = new LxSourceDescriptor { Author = "ikunshare" } },
+                appleBackend),
+            "IQON source did not expose Apple Music");
+        Check(!AppleHlsPlayback.ShouldExposeSite(
+                new OnlineSourceState { Name = "其他音源", Descriptor = new LxSourceDescriptor { Author = "other" } },
+                appleBackend),
+            "Apple Music leaked into an unrelated source site list");
+        var appleTrack = AppleMusicCatalog.ParseTrack(JObject.Parse(@"{
+            ""songId"":""123456789"",""songName"":""Apple Song"",""artistName"":""Apple Artist"",
+            ""albumName"":""Apple Album"",""coverUrl"":""https://example.invalid/apple.jpg"",
+            ""duration"":""03:25"",""previewUrl"":""https://example.invalid/preview.m4a"",
+            ""quality"":{""320k"":0,""dolby"":0,""flac"":0},""audioTraits"":[""atmos"",""lossless""]
+        }"));
+        Check(appleTrack != null && appleTrack.Platform == OnlinePlatform.Apple &&
+            appleTrack.Id == "123456789" && appleTrack.Title == "Apple Song" &&
+            appleTrack.Artist == "Apple Artist" && appleTrack.Album == "Apple Album" &&
+            appleTrack.DurationMs == 205000 && appleTrack.AvailableQualities.Contains(OnlineQuality.High) &&
+            appleTrack.AvailableQualities.Contains(OnlineQuality.Lossless) &&
+            appleTrack.AvailableQualities.Contains(OnlineQuality.Premium),
+            "Apple track metadata, duration or qualities were lost");
+        var appleInfo = JObject.Parse(appleTrack.MusicInfoJson);
+        Check((string)appleInfo["source"] == "am" &&
+            (string)appleInfo["previewUrl"] == "https://example.invalid/preview.m4a" &&
+            appleInfo["_types"]?["flac"] != null,
+            "Apple playback payload was not prepared for the LX source");
+        LxMusic.Bridge.AppPaths.Initialize(Path.Combine(profile, "catalog"));
+        var appleRepository = new OnlineMusicRepository(new OnlineSourceStore(), new OnlineAccountStore());
+        var rejectedPreview = false;
+        try { appleRepository.Resolve(appleTrack, OnlineQuality.Lossless); }
+        catch (InvalidOperationException) { rejectedPreview = true; }
+        Check(rejectedPreview, "Apple lossless request silently fell back to an AAC preview");
         var kuwo = ExtendedCatalog.ParseKuwo("{\"TOTAL\":31,\"abslist\":[{\"MUSICRID\":\"MUSIC_123\",\"SONGNAME\":\"A&amp;B\",\"ARTIST\":\"歌手\",\"DURATION\":201,\"N_MINFO\":\"level:p,bitrate:320,format:mp3,size:8;level:ff,bitrate:2000,format:flac,size:25\"}]}", 1, 30);
         Check(kuwo.HasNext && kuwo.Tracks.Single().Title == "A&B" && kuwo.Tracks[0].DurationMs == 201000, "Kuwo metadata/pagination incorrect");
         var kwInfo = JObject.Parse(kuwo.Tracks[0].MusicInfoJson);
@@ -578,6 +637,24 @@ lx.send(lx.EVENT_NAMES.inited,{sources:{tx:{type:'music',actions:['musicUrl','mu
             Check(accountPlaylists.Count(item => item.Title == "我喜欢") == 1 &&
                 new OnlinePlaylistService(playlistRepository).Tracks(accountPlaylists.First(item => item.Title == "我喜欢"), 1).Tracks.Count > 3,
                 "live QQ lookup returned the stale liked-songs list");
+            var appleSongs = AppleMusicCatalog.SearchTracks("Taylor Swift", 1, 3);
+            Check(appleSongs.Tracks.Count > 0 &&
+                appleSongs.Tracks.All(track => track.Platform == OnlinePlatform.Apple &&
+                    !string.IsNullOrWhiteSpace(track.Id) && !string.IsNullOrWhiteSpace(track.MusicInfoJson)),
+                "live Apple Music song search returned no valid tracks");
+            var appleAlbums = AppleMusicCatalog.SearchAlbums("Taylor Swift", 1, 3);
+            Check(appleAlbums.Collections.Count > 0 &&
+                appleAlbums.Collections.All(item => item.Platform == OnlinePlatform.Apple),
+                "live Apple Music album search returned no valid albums");
+            Check(AppleMusicCatalog.AlbumTracks(appleAlbums.Collections[0], 1, 10).Tracks.Count > 0,
+                "live Apple Music album did not return tracks");
+            var appleArtists = AppleMusicCatalog.SearchArtists("Taylor Swift", 1, 1);
+            Check(appleArtists.Collections.Count > 0,
+                "live Apple Music artist search returned no artists");
+            Check(AppleMusicCatalog.ArtistTracks(appleArtists.Collections[0], 1, 10).Tracks.Count > 0,
+                "live Apple Music artist did not return tracks");
+            CheckArtistPages(OnlinePlatform.Apple, appleArtists.Collections[0]);
+            Console.WriteLine("Apple Music: songs, albums and artists readable");
             TestSourceProxy();
             foreach (var platform in new[] { OnlinePlatform.Kuwo, OnlinePlatform.Migu, OnlinePlatform.Qishui })
             {
@@ -626,6 +703,7 @@ lx.send(lx.EVENT_NAMES.inited,{sources:{tx:{type:'music',actions:['musicUrl','mu
                 Check(artistTracks.Tracks.Count > 0 && artistTracks.Tracks.All(track => track.Platform == platform),
                     "live artist songs were not readable: " + platform.Id);
                 Console.WriteLine(platform.Label + ": artist search and songs readable");
+                CheckArtistPages(platform, artists.Collections[0]);
             }
             var discover = OnlineCatalogBrowser.DiscoverTracks(OnlinePlatform.Qishui, 1, 10);
             Check(discover.Tracks.Count > 0 &&
@@ -684,6 +762,23 @@ lx.send(lx.EVENT_NAMES.inited,{sources:{wy:{type:'music',actions:['musicUrl'],qu
         finally { WebRequest.DefaultWebProxy = savedProxy; proxy.Stop(); }
     }
 
+    static void CheckArtistPages(OnlinePlatform platform, OnlineCollection artist)
+    {
+        var songs = ArtistCatalog.Tracks(artist, 1, 3);
+        var moreSongs = ArtistCatalog.Tracks(artist, 2, 3);
+        Check(songs.HasNext && moreSongs.Tracks.Count > 0 &&
+            !songs.Tracks.Select(t => t.Id).Intersect(moreSongs.Tracks.Select(t => t.Id)).Any(),
+            platform.Id + " artist song pagination repeated or stopped at the first page");
+        var albums = ArtistCatalog.Albums(artist, 1, 3);
+        var moreAlbums = ArtistCatalog.Albums(artist, 2, 3);
+        Check(albums.HasNext && moreAlbums.Collections.Count > 0 &&
+            !albums.Collections.Select(a => a.Id).Intersect(moreAlbums.Collections.Select(a => a.Id)).Any(),
+            platform.Id + " artist album pagination repeated or stopped at the first page");
+        Check(OnlineCollectionSearch.AlbumTracks(albums.Collections[0], 1).Tracks.Count > 0,
+            platform.Id + " artist album could not be opened");
+        Console.WriteLine(platform.Label + ": artist songs/albums pages 1 and 2 and album expansion passed");
+    }
+
     static int Main(string[] args)
     {
         var tempRoot = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
@@ -691,6 +786,13 @@ lx.send(lx.EVENT_NAMES.inited,{sources:{wy:{type:'music',actions:['musicUrl'],qu
         Directory.CreateDirectory(profile);
         try
         {
+            if (args.Contains("--artist-apple"))
+            {
+                checks += AppleQualityRegression.Run();
+                checks += ArtistNavigationRegression.Run();
+                Console.WriteLine(checks + " Apple format/artist navigation checks passed");
+                return 0;
+            }
             // Exercise the deployed layout: only the embedded-dependency bridge
             // executable and its config file are present.
             var bridgeSource = typeof(OnlineMusicRepository).Assembly.Location;
@@ -702,6 +804,8 @@ lx.send(lx.EVENT_NAMES.inited,{sources:{wy:{type:'music',actions:['musicUrl'],qu
             Check(Bridge("status").Code == 0, "standalone embedded bridge could not start");
             TestConsole();
             TestOrdering();
+            checks += AppleQualityRegression.Run();
+            checks += ArtistNavigationRegression.Run();
             TestBridge();
             TestLibrary();
             TestSourceManagement();

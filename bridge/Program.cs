@@ -77,6 +77,7 @@ namespace LxMusic.Bridge.Online
                         case "resolve": Resolve(repository.Value, args); break;
                         case "lyrics": Lyrics(args); break;
                         case "download-batch": DownloadBatch(repository.Value, args); break;
+                        case "download-single": DownloadSingle(repository.Value, args); break;
                         case "download-search": DownloadSearch(repository.Value, args); break;
                         default: throw new InvalidOperationException("未知命令：" + command);
                     }
@@ -116,6 +117,8 @@ namespace LxMusic.Bridge.Online
                 foreach (var key in source.Descriptor.Sources.Keys)
                 {
                     var platform = OnlinePlatform.FromId(key);
+                    if (ReferenceEquals(platform, OnlinePlatform.Apple) &&
+                        !AppleHlsPlayback.ShouldExposeSite(source, stored)) continue;
                     if (!seen.Add(platform.Id)) continue;
                     var label = platform.Label;
                     if (label == platform.Id && source.Descriptor.Names.TryGetValue(key, out var sourceName) && !string.IsNullOrWhiteSpace(sourceName)) label = sourceName;
@@ -124,6 +127,16 @@ namespace LxMusic.Bridge.Online
                     if (!searchable) continue;
                     Emit("SITE", source.Id, platform.Id, PayloadCodec.EncodeText(label),
                         OnlineCatalogBrowser.Capabilities(platform));
+                }
+                // Some IQON builds resolve Apple Music without advertising `am`
+                // in their LX metadata. Only expose it when this exact source
+                // carries the full-playback backend, so switching to an
+                // unrelated source removes Apple Music from the site dropdown.
+                if (AppleHlsPlayback.ShouldExposeSite(source, stored) && seen.Add(OnlinePlatform.Apple.Id))
+                {
+                    Emit("SITE", source.Id, OnlinePlatform.Apple.Id,
+                        PayloadCodec.EncodeText(OnlinePlatform.Apple.Label),
+                        OnlineCatalogBrowser.Capabilities(OnlinePlatform.Apple));
                 }
             }
         }
@@ -188,11 +201,15 @@ namespace LxMusic.Bridge.Online
                 repository.Sources.Select(args[8]);
                 repository.Sources.Use(args[8]);
             }
-            if (repository.Sources.State.Imported && !repository.Sources.State.Descriptor.Supports(platform))
+            if (repository.Sources.State.Imported && !repository.Sources.State.Descriptor.Supports(platform) &&
+                !ReferenceEquals(platform, OnlinePlatform.Apple))
                 throw new InvalidOperationException("当前音源不支持" + platform.Label);
-            if ((type == "album" || type == "artist" || (type == "playlist" && query.Length > 0)) &&
-                !platform.SupportsCollections)
-                throw new InvalidOperationException(platform.Label + "目前支持单曲搜索");
+            if (type == "album" && !platform.SupportsAlbums)
+                throw new InvalidOperationException(platform.Label + "目前不支持专辑搜索");
+            if (type == "artist" && !platform.SupportsArtists)
+                throw new InvalidOperationException(platform.Label + "目前不支持歌手搜索");
+            if (type == "playlist" && query.Length > 0 && !platform.SupportsPlaylists)
+                throw new InvalidOperationException(platform.Label + "目前不支持歌单搜索");
             if (type == "rankings" && !OnlineCatalogBrowser.SupportsRankings(platform))
                 throw new InvalidOperationException(platform.Label + "目前不支持浏览榜单");
             if (type == "categories" && !OnlineCatalogBrowser.SupportsCategories(platform))
@@ -201,15 +218,36 @@ namespace LxMusic.Bridge.Online
                 throw new InvalidOperationException(platform.Label + "目前不支持浏览精选歌单");
             if (type != "track" && type != "album" && type != "artist" &&
                 type != "playlist" && type != "featured" && type != "rankings" &&
-                type != "categories" && type != "discover")
+                type != "categories" && type != "discover" && type != "artist_tracks" && type != "artist_albums")
                 throw new InvalidOperationException("不支持的搜索类型：" + type);
 
-            if (type == "track")
+            if (type == "artist_tracks" || type == "artist_albums")
+            {
+                var payload = PayloadCodec.Parse(query);
+                if (payload.Kind != "artist" && payload.Kind != "track")
+                    throw new InvalidOperationException("请选择一首歌曲或一个歌手");
+                var artist = payload.Kind == "artist" ? payload.ToCollection() : ArtistCatalog.FromTrack(payload.ToTrack());
+                if (artist.Platform != platform) throw new InvalidOperationException("歌手站点不一致");
+                Emit("ARTIST", PayloadCodec.FromCollection(artist, "artist", quality));
+                if (type == "artist_albums")
+                {
+                    var results = ArtistCatalog.Albums(artist, page, limit);
+                    foreach (var album in results.Collections) Emit("ITEM", PayloadCodec.FromCollection(album, "album", quality));
+                    EmitPage(results, limit);
+                }
+                else
+                {
+                    var results = ArtistCatalog.Tracks(artist, page, limit);
+                    foreach (var track in results.Tracks) Emit("ITEM", PayloadCodec.FromTrack(track, SearchQualityForTrack(track, quality)));
+                    EmitPage(results, limit);
+                }
+            }
+            else if (type == "track")
             {
                 if (query.Length == 0) throw new InvalidOperationException("请输入歌曲名或歌手");
                 var results = repository.Search(platform, query, page, limit);
                 foreach (var track in results.Tracks)
-                    Emit("ITEM", PayloadCodec.FromTrack(track, quality));
+                    Emit("ITEM", PayloadCodec.FromTrack(track, SearchQualityForTrack(track, quality)));
                 EmitPage(results, limit);
             }
             else if (type == "album" || type == "playlist")
@@ -254,7 +292,7 @@ namespace LxMusic.Bridge.Online
             {
                 var tracks = OnlineCatalogBrowser.DiscoverTracks(platform, page, limit);
                 foreach (var track in tracks.Tracks)
-                    Emit("ITEM", PayloadCodec.FromTrack(track, quality));
+                    Emit("ITEM", PayloadCodec.FromTrack(track, SearchQualityForTrack(track, quality)));
                 EmitPage(tracks, limit);
             }
             else
@@ -309,8 +347,22 @@ namespace LxMusic.Bridge.Online
             else throw new InvalidOperationException("所选项目不是专辑、歌手或歌单");
 
             foreach (var track in page.Tracks)
-                Emit("ITEM", PayloadCodec.FromTrack(track, quality));
+                Emit("ITEM", PayloadCodec.FromTrack(track, SearchQualityForTrack(track, quality)));
             Ok("已展开 " + page.Tracks.Count + " 首歌曲");
+        }
+
+        internal static string SearchQualityForTrack(OnlineTrack track, string requested)
+        {
+            if (!ReferenceEquals(track?.Platform, OnlinePlatform.Apple))
+                return string.IsNullOrWhiteSpace(requested) ? "flac" : requested;
+            var available = track.AvailableQualities ?? new List<OnlineQuality>();
+            // AAC is the safest default across IQON subscriptions. Users can
+            // still switch to any catalog-supported quality from the context menu.
+            if (available.Contains(OnlineQuality.High)) return OnlineQuality.High.Id;
+            var wanted = OnlineQuality.FromId(requested);
+            if (wanted != null && available.Contains(wanted)) return wanted.Id;
+            return available.OrderByDescending(OnlineQuality.RankOf).FirstOrDefault()?.Id ??
+                (string.IsNullOrWhiteSpace(requested) ? OnlineQuality.High.Id : requested);
         }
 
         private static void Resolve(OnlineMusicRepository repository, string[] args)
@@ -330,7 +382,11 @@ namespace LxMusic.Bridge.Online
             });
             Emit("URL", PayloadCodec.EncodeText(media.Url), media.Quality?.Id ?? wanted.Id,
                 PayloadCodec.EncodeText(media.MimeType ?? string.Empty));
-            Emit("REMAINING", repository.RemainingQualityTokens(track, wanted, tried).Count.ToString(CultureInfo.InvariantCulture));
+            var remaining = string.Equals(media.SourceQuality, "preview", StringComparison.OrdinalIgnoreCase) ||
+                ReferenceEquals(track.Platform, OnlinePlatform.Apple) &&
+                AppleHlsPlayback.CanResolve(repository.Sources.Current) ? 0 :
+                repository.RemainingQualityTokens(track, wanted, tried).Count;
+            Emit("REMAINING", remaining.ToString(CultureInfo.InvariantCulture));
         }
 
         private static void Lyrics(string[] args)
@@ -383,6 +439,18 @@ namespace LxMusic.Bridge.Online
             var session = new DownloadSession(repository, ArgText(args, 3), args[4], template,
                 DownloadFlag(args, 6, true), DownloadFlag(args, 7, false), Emit, UserMessage, DownloadWorkers(args, 8));
             session.Process(payloads);
+            session.Finish();
+        }
+
+        private static void DownloadSingle(OnlineMusicRepository repository, string[] args)
+        {
+            if (args.Length != 8) throw new InvalidOperationException("单曲下载参数不完整");
+            if (repository.Sources.State.Imported) repository.Sources.Use(repository.Sources.State.Id);
+            var template = ArgText(args, 5);
+            DownloadFileNaming.ValidateTemplate(template);
+            var session = new DownloadSession(repository, ArgText(args, 3), args[4], template,
+                DownloadFlag(args, 6, false), DownloadFlag(args, 7, false), Emit, UserMessage, 1);
+            session.Process(new List<string> { args[2] });
             session.Finish();
         }
 
@@ -476,6 +544,7 @@ namespace LxMusic.Bridge.Online
                 case "kw": case "kuwo": return "酷我音乐";
                 case "mg": case "migu": return "咪咕音乐";
                 case "qs": case "qishui": return "汽水音乐";
+                case "am": case "apple": case "applemusic": return "Apple Music";
                 default: return id ?? string.Empty;
             }
         }

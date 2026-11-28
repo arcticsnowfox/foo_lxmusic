@@ -219,6 +219,7 @@ namespace LxMusic.Bridge.Online
             if (ReferenceEquals(platform, OnlinePlatform.Qq)) return SortTracks(SearchQq(clean, page, limit));
             if (ReferenceEquals(platform, OnlinePlatform.Kugou)) return SortTracks(SearchKugou(clean, page, limit));
             if (ReferenceEquals(platform, OnlinePlatform.Netease)) return SortTracks(SearchNetease(clean, page, limit));
+            if (ReferenceEquals(platform, OnlinePlatform.Apple)) return AppleMusicCatalog.SearchTracks(clean, page, limit);
             var extended = ExtendedCatalog.Search(platform, clean, page, limit);
             // The public Qishui catalog ranks candidates locally by query
             // relevance. Preserve that order instead of applying title sort.
@@ -380,6 +381,14 @@ namespace LxMusic.Bridge.Online
         public ResolvedOnlineMedia Resolve(OnlineTrack track, OnlineQuality requested,
             IEnumerable<string> excluded = null, Action<string> onAttempt = null)
         {
+            var state = Sources.State;
+            if (ReferenceEquals(track.Platform, OnlinePlatform.Apple))
+            {
+                var appleSource = Sources.Current;
+                if (state.Imported && AppleHlsPlayback.CanResolve(appleSource))
+                    return AppleHlsPlayback.Resolve(this, track, requested, excluded, appleSource, onAttempt);
+                throw new InvalidOperationException("当前音源不支持 Apple Music 完整播放，请切换到 IQON 音源");
+            }
             var tokens = RemainingQualityTokens(track, requested, excluded);
             if (tokens.Count == 0) throw new InvalidOperationException("当前歌曲的可用音质均已尝试");
             var sourceId = Sources.State.Descriptor.MatchSourceId(track.Platform);
@@ -587,6 +596,7 @@ namespace LxMusic.Bridge.Online
             var payload = new JObject
             {
                 ["source"] = "tx",
+                ["artists"] = item["singer"]?.DeepClone() ?? new JArray(),
                 ["time_public"] = item.Value<string>("time_public") ?? string.Empty,
                 ["id"] = songId,
                 ["songId"] = songId,
@@ -664,6 +674,8 @@ namespace LxMusic.Bridge.Online
             var payload = new JObject
             {
                 ["source"] = "kg",
+                ["artistId"] = AccountText(item, "SingerId", "SingerID", "singerid", "singer_id"),
+                ["artists"] = item["authors"]?.DeepClone() ?? new JArray(),
                 ["albumId"] = AccountText(item, "AlbumID", "album_id", "albumid"),
                 ["id"] = id,
                 ["songId"] = id,
@@ -715,11 +727,11 @@ namespace LxMusic.Bridge.Online
             var title = (item.Value<string>("name") ?? string.Empty).Trim();
             if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(title)) return null;
 
-            var albumJson = item["al"] as JObject ?? new JObject();
-            var artists = NamesFromObjects(item["ar"] as JArray, "name");
+            var albumJson = item["al"] as JObject ?? item["album"] as JObject ?? new JObject();
+            var artists = NamesFromObjects(item["ar"] as JArray ?? item["artists"] as JArray, "name");
             var qualities = new List<OnlineQuality>();
-            if (item["l"] != null) qualities.Add(OnlineQuality.Standard);
-            if (item["h"] != null) qualities.Add(OnlineQuality.High);
+            if (item["l"] != null || item["lMusic"] != null) qualities.Add(OnlineQuality.Standard);
+            if (item["h"] != null || item["hMusic"] != null) qualities.Add(OnlineQuality.High);
             if (item["sq"] != null) qualities.Add(OnlineQuality.Lossless);
             if (item["hr"] != null) qualities.Add(OnlineQuality.HiRes);
             if (qualities.Count == 0) qualities.Add(OnlineQuality.Standard);
@@ -733,6 +745,7 @@ namespace LxMusic.Bridge.Online
             var payload = new JObject
             {
                 ["source"] = "wy",
+                ["artists"] = (item["ar"] ?? item["artists"])?.DeepClone() ?? new JArray(),
                 ["albumId"] = albumJson.Value<string>("id") ?? string.Empty,
                 ["publishTime"] = item.Value<long?>("publishTime") ?? 0,
                 ["id"] = id,
@@ -754,7 +767,7 @@ namespace LxMusic.Bridge.Online
                 Title = title,
                 Artist = artist,
                 Album = album,
-                DurationMs = Math.Max(0, item.Value<long?>("dt") ?? 0),
+                DurationMs = Math.Max(0, item.Value<long?>("dt") ?? item.Value<long?>("duration") ?? 0),
                 ArtworkUrl = cover.Replace("http://", "https://"),
                 AvailableQualities = qualities,
                 MusicInfoJson = payload.ToString(Formatting.None)

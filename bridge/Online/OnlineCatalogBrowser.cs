@@ -31,7 +31,9 @@ namespace LxMusic.Bridge.Online
         public static string Capabilities(OnlinePlatform platform)
         {
             var values = new List<string> { "track" };
-            if (platform.SupportsCollections) values.AddRange(new[] { "album", "artist", "playlist" });
+            if (platform.SupportsAlbums) values.Add("album");
+            if (platform.SupportsArtists) values.Add("artist");
+            if (platform.SupportsPlaylists) values.Add("playlist");
             if (SupportsFeaturedPlaylists(platform)) values.Add("featured");
             if (SupportsRankings(platform)) values.Add("rankings");
             if (SupportsCategories(platform)) values.Add("categories");

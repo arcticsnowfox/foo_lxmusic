@@ -68,6 +68,50 @@ namespace LxMusic.Bridge.Online
             var target = Path.Combine(directory, fileName);
             var temporary = target + "." + Guid.NewGuid().ToString("N") + ".part";
 
+            var localMedia = Path.IsPathRooted(url) && File.Exists(url);
+            Uri fileUri = null;
+            if (!localMedia && Uri.TryCreate(url, UriKind.Absolute, out fileUri) && fileUri.IsFile)
+                localMedia = true;
+            if (localMedia)
+            {
+                var sourcePath = Path.GetFullPath(fileUri?.LocalPath ?? url);
+                var cacheRoot = Path.GetFullPath(AppPaths.File("apple-audio"))
+                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) +
+                    Path.DirectorySeparatorChar;
+                if (!sourcePath.StartsWith(cacheRoot, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("本地播放缓存路径无效");
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    using (var input = new FileStream(sourcePath, FileMode.Open, FileAccess.Read,
+                        FileShare.Read, 128 * 1024, FileOptions.SequentialScan))
+                    using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write,
+                        FileShare.None, 128 * 1024, FileOptions.SequentialScan))
+                    {
+                        var total = input.Length;
+                        var buffer = new byte[128 * 1024];
+                        long received = 0;
+                        int read;
+                        while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            output.Write(buffer, 0, read);
+                            received += read;
+                            progress?.Invoke(received, total);
+                        }
+                        if (received == 0) throw new IOException("播放缓存为空");
+                        if (received != total) throw new IOException("播放缓存读取不完整");
+                    }
+                    cancellationToken.ThrowIfCancellationRequested();
+                    File.Move(temporary, target);
+                    return target;
+                }
+                finally
+                {
+                    try { if (File.Exists(temporary)) File.Delete(temporary); } catch { }
+                }
+            }
+
             var request = (HttpWebRequest)WebRequest.Create(url);
             // The session limits active jobs. Do not let Framework's per-host
             // default of two connections silently reduce the chosen count.

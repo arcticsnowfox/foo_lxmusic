@@ -6,7 +6,7 @@ namespace lxmusic {
 
 constexpr const char* kSchemePrefix = "lxmusic://item/";
 constexpr const char* kSchemeSuffix = ".lxmusic";
-constexpr const char* kVersion = "0.1.18";
+constexpr const char* kVersion = "0.1.20";
 
 enum PayloadField : size_t {
     pf_version = 0,
@@ -38,6 +38,9 @@ struct Payload {
 bool is_ranking_payload(const Payload& payload);
 bool has_collection_results(const std::vector<std::string>& items);
 std::string collection_result_label(const Payload& payload);
+bool payload_supports_quality(const Payload& payload, const std::string& quality);
+bool can_browse_track_artist(const Payload& payload);
+std::string track_artist_menu_label(const Payload& payload, bool albums);
 
 struct SearchPlaylistPlacement {
     std::string name;
@@ -87,7 +90,8 @@ void remember_search(const SearchOptions& options);
 
 struct SourceSite {
     std::string id, label;
-    bool collections = false, searchable = true, featured = false, rankings = false, categories = false, discover = false;
+    bool collections = false, albums = false, artists = false, playlists = false;
+    bool searchable = true, featured = false, rankings = false, categories = false, discover = false;
 };
 struct SourceOption {
     std::string id, name, url;
@@ -155,6 +159,12 @@ bool show_update_dialog(const std::string& version, const std::string& changelog
 void show_lyrics_dialog(const std::string& caption, const std::string& lyrics);
 void show_download_complete(const std::string& summary, const std::string& folder, HWND owner = nullptr);
 struct DownloadOptions { bool can_all_pages = false, all_pages = false, skip_failures = true, cleanup_duplicates = false; int workers = 3; };
+struct DownloadDefaults {
+    std::string folder, quality, naming_template;
+    DownloadOptions options;
+};
+DownloadDefaults saved_download_defaults();
+bool download_overrides_enabled();
 bool show_download_dialog(std::vector<std::string>& payloads, std::string& folder, std::string& quality,
     std::string& naming_template, DownloadOptions& options, HWND owner = nullptr);
 

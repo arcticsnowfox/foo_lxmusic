@@ -14,6 +14,32 @@ int main() {
         auto decoded = decode_search_state(encoded);
         check(decoded.options.keyword == options.keyword && decoded.options.source == options.source && decoded.options.type == "album", "search state lost Unicode/quotes/source/type");
         check(decoded.page == 1 && decoded.total_pages == 3 && decoded.total_items == 65 && decoded.has_next, "search state lost pagination");
+        Payload quality_payload;
+        quality_payload.fields.resize(pf_count);
+        quality_payload.fields[pf_qualities] = "320k,atmos,flac";
+        check(payload_supports_quality(quality_payload, "320k") &&
+            payload_supports_quality(quality_payload, "flac"), "Apple-supported qualities were rejected");
+        check(!payload_supports_quality(quality_payload, "128k") &&
+            !payload_supports_quality(quality_payload, "flac24bit"), "Apple-unsupported qualities were displayed");
+        quality_payload.fields[pf_qualities].clear();
+        quality_payload.fields[pf_kind] = "track";
+        quality_payload.fields[pf_platform_id] = "am";
+        quality_payload.fields[pf_artist] = "周杰伦";
+        check(can_browse_track_artist(quality_payload), "single track did not expose artist browsing");
+        check(track_artist_menu_label(quality_payload, false) == "查看周杰伦的所有歌曲", "song menu lost the artist name");
+        check(track_artist_menu_label(quality_payload, true) == "查看周杰伦的所有专辑", "album menu lost the artist name");
+        quality_payload.fields[pf_artist] = "周杰伦、费玉清";
+        check(track_artist_menu_label(quality_payload, false) == "查看周杰伦的所有歌曲", "collaboration menu disagreed with the primary artist");
+        quality_payload.fields[pf_kind] = "album";
+        check(!can_browse_track_artist(quality_payload), "non-track exposed a single-track action");
+        for (const auto type : { "artist_tracks", "artist_albums" }) {
+            auto artist_page = page;
+            artist_page.options.type = type;
+            check(decode_search_state(encode_search_state(artist_page)).options.type == type,
+                "artist catalog pagination state was rejected");
+        }
+        check(payload_supports_quality(quality_payload, "128k"),
+            "legacy payload without a quality list lost its quality menu");
         auto browse = options;
         browse.type = "playlist";
         browse.keyword.clear();

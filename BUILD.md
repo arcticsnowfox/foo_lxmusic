@@ -2,7 +2,7 @@
 
 ## 从源码构建
 
-准备 Windows、Visual Studio C++/ATL 构建工具、Windows SDK、.NET SDK 和 .NET Framework 4.8 Developer Pack。当前验证环境使用 MSVC `v145`。
+准备 Windows、Visual Studio C++/ATL 构建工具、Windows SDK、.NET SDK、.NET Framework 4.8 Developer Pack，以及 Rust MSVC 工具链。Apple Music 完整播放所需的 Temari 组件使用 `x86_64-pc-windows-msvc` 构建。当前验证环境使用 MSVC `v145`。
 
 另外取得 foobar2000 SDK 2025-03-07 和 WTL 9.10。本仓库只包含组件本身，不包含 SDK 或 WTL。将本仓库放在 SDK 的 `foobar2000/foo_lxmusic` 目录，确保 `atlapp.h` 等 WTL 头文件可通过 SDK 根目录的包含路径找到：
 
@@ -54,5 +54,6 @@ dotnet run --project ./tests/UpdateRegression.csproj -c Release
 - `bridge/`：独立运行的 .NET Framework 音源桥接程序，GPL-3.0-or-later；兼容层资源保留 Apache-2.0 许可。
 - `tests/`：自动回归用例及隔离宿主测试准备脚本。
 - `licenses/`、`THIRD_PARTY_NOTICES.md`：第三方许可证与来源说明。
+- `bridge/Native/temari/`：MIT 许可的 Apple Music FairPlay 样本解密组件。
 
 LX 脚本兼容层派生自 LX Music Mobile 1.8.4。各模块和依赖保留各自的许可证，根目录 MIT 许可不替代桥接程序或第三方代码的许可。版本变更见 `CHANGELOG.md`。

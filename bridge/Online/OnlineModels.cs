@@ -28,10 +28,14 @@ namespace LxMusic.Bridge.Online
         public static readonly OnlinePlatform Kuwo = new OnlinePlatform("kuwo", "kw", "酷我音乐", new[] { "kw", "kuwo" });
         public static readonly OnlinePlatform Migu = new OnlinePlatform("migu", "mg", "咪咕音乐", new[] { "mg", "migu" });
         public static readonly OnlinePlatform Qishui = new OnlinePlatform("qishui", "qs", "汽水音乐", new[] { "qs", "qishui", "soda" });
+        public static readonly OnlinePlatform Apple = new OnlinePlatform("am", "am", "Apple Music", new[] { "am", "apple", "applemusic", "itunes" });
 
-        public static readonly OnlinePlatform[] All = { Qq, Kugou, Netease, Kuwo, Migu, Qishui };
+        public static readonly OnlinePlatform[] All = { Qq, Kugou, Netease, Kuwo, Migu, Qishui, Apple };
 
-        public bool SupportsCollections => this == Qq || this == Kugou || this == Netease;
+        public bool SupportsAlbums => this == Qq || this == Kugou || this == Netease || this == Apple;
+        public bool SupportsArtists => this == Qq || this == Kugou || this == Netease || this == Apple;
+        public bool SupportsPlaylists => this == Qq || this == Kugou || this == Netease;
+        public bool SupportsCollections => SupportsAlbums || SupportsArtists || SupportsPlaylists;
         public bool HasBuiltInSearch => SupportsCollections || this == Kuwo || this == Migu || this == Qishui;
 
         public bool MatchesSourceId(string sourceId)

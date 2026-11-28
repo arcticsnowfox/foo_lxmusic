@@ -25,6 +25,7 @@ dotnet run --project ../tests/QualityRegression.csproj -c Release -- --live
 | Feature | Platform | Bridge endpoint | LX Music Mobile 1.9.2 |
 |---|---|---|---|
 | Song search | QQ | `c.y.qq.com/soso/fcgi-bin/client_search_cp` | `tx/musicSearch.js`: musicu `DoSearchForQQMusicDesktop` |
+| | Apple Music | `c.wwwweb.top/music/search` | Kunyin-compatible Apple provider |
 | | Kugou | `songsearch.kugou.com/song_search_v2` | same |
 | | NetEase | `music.163.com/api/cloudsearch/pc` | `wy/musicSearch.js`: eapi `/api/search/song/list/page` |
 | | Kuwo / Migu | `search.kuwo.cn/r.s`, `jadeite.migu.cn` v3 `searchAll` | same |
@@ -46,3 +47,5 @@ dotnet run --project ../tests/QualityRegression.csproj -c Release -- --live
 | | Kugou | `mobiles.kugou.com/api/v3/rank/list`, `rank/song` | `kg/leaderboard.js`: `mobilecdnbj.kugou.com/api/v5/rank/list`, v3 `rank/song` |
 | | NetEase | `music.163.com/api/toplist/detail` | `wy/leaderboard.js`: weapi `/toplist`, `/v3/playlist/detail` |
 | | Kuwo / Migu | `kbangserver.kuwo.cn/ksong.s`, `app.c.nf.migu.cn` `querycontentbyId.do` | same |
+
+Apple Music full playback is available for IQON sources that expose the compatible `API_URL` and `API_KEY` backend. The bridge resolves the full HLS track, decrypts FairPlay AAC/ALAC samples through the embedded Temari library, rebuilds a playable M4A under `apple-audio/`, and hides Apple Music when another source is selected. Playback and download both use that validated local cache.
