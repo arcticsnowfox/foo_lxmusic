@@ -636,6 +636,38 @@ public:
     LRESULT OnCancel(WORD, WORD, HWND, BOOL&) { EndDialog(IDCANCEL); return 0; }
 };
 
+class kugou_playlists_dialog : public CDialogImpl<kugou_playlists_dialog> {
+public:
+    enum { IDD = IDD_LX_KUGOU_PLAYLISTS };
+    std::string value;
+
+    BEGIN_MSG_MAP(kugou_playlists_dialog)
+        MSG_WM_INITDIALOG(OnInitDialog)
+        COMMAND_ID_HANDLER(IDOK, OnAction)
+        COMMAND_ID_HANDLER(IDCANCEL, OnAction)
+        COMMAND_ID_HANDLER(IDC_LX_KUGOU_ACCOUNT, OnAction)
+        COMMAND_ID_HANDLER(IDC_LX_KUGOU_LOGIN, OnAction)
+        COMMAND_ID_HANDLER(IDC_LX_KUGOU_LOGOUT, OnAction)
+    END_MSG_MAP()
+
+    BOOL OnInitDialog(CWindow, LPARAM) {
+        CenterWindow(GetParent());
+        CEdit(GetDlgItem(IDC_LX_KUGOU_INPUT)).LimitText(4096);
+        GetDlgItem(IDC_LX_KUGOU_INPUT).SetFocus();
+        return FALSE;
+    }
+    LRESULT OnAction(WORD, WORD id, HWND, BOOL&) {
+        value = dialog_text(*this, IDC_LX_KUGOU_INPUT);
+        if (id == IDOK && value.empty()) {
+            MessageBoxW(L"请输入数字酷狗号或歌单分享链接，也可使用“我的歌单”和“扫码登录”。", L"LX 在线音乐", MB_OK | MB_ICONINFORMATION);
+            GetDlgItem(IDC_LX_KUGOU_INPUT).SetFocus();
+            return 0;
+        }
+        EndDialog(id);
+        return 0;
+    }
+};
+
 class lyrics_dialog : public CDialogImpl<lyrics_dialog> {
 public:
     enum { IDD = IDD_LX_LYRICS };
@@ -644,6 +676,7 @@ public:
     BEGIN_MSG_MAP(lyrics_dialog)
         MSG_WM_INITDIALOG(OnInitDialog)
         MSG_WM_SIZE(OnSize)
+        COMMAND_ID_HANDLER(IDC_LX_COPY_LYRICS, OnCopy)
         COMMAND_ID_HANDLER(IDCANCEL, OnCancel)
     END_MSG_MAP()
 
@@ -651,6 +684,7 @@ public:
         CenterWindow(GetParent());
         uSetWindowText(*this, m_caption.c_str());
         uSetDlgItemText(*this, IDC_LX_LYRICS, m_lyrics.c_str());
+        GetDlgItem(IDC_LX_COPY_LYRICS).EnableWindow(!m_lyrics.empty());
         GetDlgItem(IDC_LX_LYRICS).SetFocus();
         return FALSE;
     }
@@ -667,6 +701,18 @@ public:
         if (auto button = GetDlgItem(IDCANCEL); button.IsWindow())
             button.SetWindowPos(nullptr, std::max(margin, width - buttonWidth - margin),
                 std::max(margin, height - buttonHeight - margin), buttonWidth, buttonHeight, SWP_NOZORDER);
+        if (auto button = GetDlgItem(IDC_LX_COPY_LYRICS); button.IsWindow())
+            button.SetWindowPos(nullptr, std::max(margin, width - buttonWidth * 2 - margin * 2),
+                std::max(margin, height - buttonHeight - margin), buttonWidth, buttonHeight, SWP_NOZORDER);
+    }
+    LRESULT OnCopy(WORD, WORD, HWND, BOOL&) {
+        try {
+            copy_text_to_clipboard(m_lyrics);
+        }
+        catch (const std::exception& error) {
+            MessageBoxW(pfc::stringcvt::string_wide_from_utf8(error.what()), L"复制歌词", MB_OK | MB_ICONWARNING);
+        }
+        return 0;
     }
     LRESULT OnCancel(WORD, WORD, HWND, BOOL&) { EndDialog(IDCANCEL); return 0; }
 private:
@@ -1139,6 +1185,13 @@ bool show_qq_playlists_dialog(std::string& input) {
     if (dialog.DoModal(core_api::get_main_window()) != IDOK) return false;
     input = std::move(dialog.value);
     return true;
+}
+
+int show_kugou_playlists_dialog(std::string& input) {
+    kugou_playlists_dialog dialog;
+    const auto action = dialog.DoModal(core_api::get_main_window());
+    input = std::move(dialog.value);
+    return static_cast<int>(action);
 }
 
 bool show_update_dialog(const std::string& version, const std::string& changelog) {

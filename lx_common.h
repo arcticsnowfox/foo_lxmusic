@@ -155,6 +155,7 @@ SourceAction show_source_manager(const std::vector<SourceOption>& sources, std::
 bool show_source_editor(const std::string& title, std::string& script, std::string& revision);
 bool show_url_dialog(std::string& url);
 bool show_qq_playlists_dialog(std::string& input);
+int show_kugou_playlists_dialog(std::string& input);
 bool show_update_dialog(const std::string& version, const std::string& changelog);
 void show_lyrics_dialog(const std::string& caption, const std::string& lyrics);
 void show_download_complete(const std::string& summary, const std::string& folder, HWND owner = nullptr);
@@ -171,6 +172,7 @@ bool show_download_dialog(std::vector<std::string>& payloads, std::string& folde
 void command_search();
 void command_browse();
 void command_qq_playlists();
+void command_kugou_playlists();
 void command_page_previous();
 void command_page_next();
 void command_page_last();
