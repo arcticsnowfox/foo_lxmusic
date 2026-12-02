@@ -69,7 +69,10 @@ namespace LxMusic.Bridge.Online
             var runtime = new LxSourceRuntime(script, key);
             runtime._thread.SetApartmentState(ApartmentState.MTA);
             runtime._thread.Start();
-            if (!runtime._initialized.Task.Wait(timeout))
+            var initialized = OnlineHttp.BatchRequestsLimited
+                ? OnlineHttp.WaitForSourceAsync(runtime._initialized.Task, timeout).GetAwaiter().GetResult()
+                : runtime._initialized.Task.Wait(timeout);
+            if (!initialized)
             {
                 runtime.Dispose();
                 throw new TimeoutException("在线音源初始化超时");
@@ -432,8 +435,7 @@ namespace LxMusic.Bridge.Online
                 }
             });
 
-            var completed = await Task.WhenAny(pending.Task, Task.Delay(timeout)).ConfigureAwait(false);
-            if (!ReferenceEquals(completed, pending.Task))
+            if (!await OnlineHttp.WaitForSourceAsync(pending.Task, timeout).ConfigureAwait(false))
             {
                 _pending.TryRemove(requestId, out _);
                 throw new TimeoutException("在线音源请求超时");
