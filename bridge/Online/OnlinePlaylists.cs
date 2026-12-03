@@ -30,6 +30,16 @@ namespace LxMusic.Bridge.Online
             return candidate;
         }
 
+        public static string KugouNumber(string input)
+        {
+            var match = System.Text.RegularExpressions.Regex.Match((input ?? string.Empty).Trim(),
+                @"^(?:(?:酷狗号|酷狗账号|酷狗|kugou)\s*[:：]?\s*)?([0-9]{1,18})$",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (!match.Success) return null;
+            var number = match.Groups[1].Value.TrimStart('0');
+            return number.Length == 0 ? null : number;
+        }
+
         public static List<string> ExtractUrls(string input)
         {
             var result = new List<string>();
@@ -48,9 +58,9 @@ namespace LxMusic.Bridge.Online
             var lower = url.ToLowerInvariant();
 
             OnlinePlatform platform;
-            if (HostMatches(url, h => h.Contains("qq.com"))) platform = OnlinePlatform.Qq;
-            else if (HostMatches(url, h => h.Contains("kugou.com"))) platform = OnlinePlatform.Kugou;
-            else if (HostMatches(url, h => h == "163cn.tv" || h.EndsWith(".163cn.tv") || h.Contains("163.com"))) platform = OnlinePlatform.Netease;
+            if (HostMatches(url, h => h == "qq.com" || h.EndsWith(".qq.com"))) platform = OnlinePlatform.Qq;
+            else if (HostMatches(url, h => h == "kugou.com" || h.EndsWith(".kugou.com"))) platform = OnlinePlatform.Kugou;
+            else if (HostMatches(url, h => h == "163cn.tv" || h.EndsWith(".163cn.tv") || h == "163.com" || h.EndsWith(".163.com"))) platform = OnlinePlatform.Netease;
             else return null;
 
             string id = null;
@@ -64,6 +74,7 @@ namespace LxMusic.Bridge.Online
             {
                 id = FirstMatch(url,
                     "/(?:songlist|playlist)/(gcid_[A-Za-z0-9_-]+)",
+                    "(?:^|[?&#])(?:global_collection_id|global_specialid|collection_id)=(gcid_[A-Za-z0-9_-]+)",
                     "/(?:special/single|songlist|playlist)/(collection_[A-Za-z0-9_-]+)",
                     "(?:^|[?&#])(?:global_collection_id|global_specialid|collection_id)=(collection_[A-Za-z0-9_-]+)",
                     // 数字标识必须紧跟 .html / ? # / 或结尾，避免把字母数字混排短链截成开头几位数字。
@@ -87,15 +98,9 @@ namespace LxMusic.Bridge.Online
 
         private static bool HostMatches(string url, Func<string, bool> predicate)
         {
-            var match = System.Text.RegularExpressions.Regex.Match(url, "https?://([^/?#]+)",
-                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-            if (!match.Success) return false;
-            var host = match.Groups[1].Value;
-            var at = host.LastIndexOf('@');
-            if (at >= 0) host = host.Substring(at + 1);
-            var colon = host.IndexOf(':');
-            if (colon >= 0) host = host.Substring(0, colon);
-            return predicate(host.ToLowerInvariant());
+            return Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+                (uri.Scheme == "https" || uri.Scheme == "http") && uri.UserInfo.Length == 0 &&
+                predicate(uri.DnsSafeHost.ToLowerInvariant());
         }
 
         private static string FirstMatch(string value, params string[] patterns)
@@ -279,24 +284,30 @@ namespace LxMusic.Bridge.Online
                         ["User-Agent"] = "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"
                     }, maxBytes: 1024 * 1024);
                 if (!response.Ok) return null;
-                var html = response.Body ?? string.Empty;
-                var json = ExtractOutputJson(html);
-                if (!string.IsNullOrWhiteSpace(json))
-                {
-                    var root = OnlineMusicRepository.SafeParse(json);
-                    foreach (var path in new[] { "info.listinfo.global_collection_id", "info.listinfo.global_specialid", "info.global_collection_id" })
-                    {
-                        var value = root?.SelectToken(path)?.ToString();
-                        if (!string.IsNullOrWhiteSpace(value)) return value.Trim();
-                    }
-                }
-                var match = System.Text.RegularExpressions.Regex.Match(html, "collection_[0-9A-Za-z_]{6,}");
-                return match.Success ? match.Value : null;
+                return SharePageId(response.Body);
             }
             catch
             {
                 return null;
             }
+        }
+
+        internal static string SharePageId(string html)
+        {
+            html = html ?? string.Empty;
+            var json = ExtractOutputJson(html);
+            if (!string.IsNullOrWhiteSpace(json))
+            {
+                var root = OnlineMusicRepository.SafeParse(json);
+                foreach (var path in new[] { "info.listinfo.global_collection_id", "info.listinfo.global_specialid", "info.global_collection_id" })
+                {
+                    var value = root?.SelectToken(path)?.ToString();
+                    if (IsCollectionId(value) || IsGcid(value)) return value.Trim();
+                }
+            }
+            var match = System.Text.RegularExpressions.Regex.Match(html,
+                "\"(?:global_collection_id|global_specialid|encode_gic|encode_src_gid)\"\\s*:\\s*\"((?:collection_|gcid_)[A-Za-z0-9_-]+)\"");
+            return match.Success ? match.Groups[1].Value : null;
         }
 
         /// <summary>从 window.$output = {...} 里截出平衡的 JSON 对象文本。</summary>
@@ -501,7 +512,7 @@ namespace LxMusic.Bridge.Online
             return TextUtil.Md5Hex(builder.ToString());
         }
 
-        private static string AndroidSignature(string parameters, string body)
+        internal static string AndroidSignature(string parameters, string body)
         {
             var parts = parameters.Split(new[] { '&' }, StringSplitOptions.RemoveEmptyEntries);
             Array.Sort(parts, StringComparer.Ordinal);

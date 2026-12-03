@@ -73,6 +73,22 @@ namespace LxMusic.Bridge.Online
                         case "remove-source": repository.Value.ResetSource(args.Length > 2 ? args[2] : null); Ok("已删除音源"); break;
                         case "search": Search(repository.Value, args); break;
                         case "playlist-lookup": PlaylistLookup(repository.Value, args); break;
+                        case "kugou-account-playlists":
+                            EmitPlaylists(repository.Value, new OnlinePlaylistService(repository.Value).AccountPlaylists(OnlinePlatform.Kugou));
+                            break;
+                        case "kugou-login":
+                            if (args.Length != 3 || !long.TryParse(args[2], out var owner))
+                                throw new InvalidOperationException("酷狗登录窗口参数无效");
+                            System.Windows.Forms.Application.EnableVisualStyles();
+                            System.Windows.Forms.Application.SetCompatibleTextRenderingDefault(false);
+                            using (var login = new KugouLoginDialog(accounts))
+                            {
+                                if (login.ShowDialog(new KugouLoginDialog.WindowOwner(new IntPtr(owner))) != System.Windows.Forms.DialogResult.OK)
+                                { Ok("已取消酷狗登录"); break; }
+                            }
+                            EmitPlaylists(repository.Value, new OnlinePlaylistService(repository.Value).AccountPlaylists(OnlinePlatform.Kugou));
+                            break;
+                        case "kugou-logout": accounts.Remove(OnlinePlatform.Kugou); Ok("已退出酷狗账号，本地登录凭据已清除"); break;
                         case "expand": Expand(repository.Value, args); break;
                         case "resolve": Resolve(repository.Value, args); break;
                         case "lyrics": Lyrics(args); break;
@@ -307,15 +323,23 @@ namespace LxMusic.Bridge.Online
 
         private static void PlaylistLookup(OnlineMusicRepository repository, string[] args)
         {
-            if (args.Length != 3) throw new InvalidOperationException("歌单查询参数不完整");
-            if (repository.Sources.State.Imported &&
-                !repository.Sources.State.Descriptor.Supports(OnlinePlatform.Qq))
-                throw new InvalidOperationException("当前音源不支持 QQ 音乐，无法播放这些歌单");
+            if (args.Length != 3 && args.Length != 4) throw new InvalidOperationException("歌单查询参数不完整");
+            if (args.Length == 4 && args[3] != "kugou") throw new InvalidOperationException("歌单平台参数无效");
             var input = ArgText(args, 2).Trim();
-            var playlists = new OnlinePlaylistService(repository).LookupInput(input);
-            foreach (var collection in playlists.GroupBy(item => item.Id).Select(group => group.First()))
+            var playlists = new OnlinePlaylistService(repository).LookupInput(input, args.Length == 4 ? OnlinePlatform.Kugou : null);
+            EmitPlaylists(repository, playlists);
+        }
+
+        internal static void EmitPlaylists(OnlineMusicRepository repository, List<OnlineCollection> playlists)
+        {
+            var state = repository.Sources.State;
+            foreach (var platform in playlists.Select(item => item.Platform).Distinct())
+                if (state.Imported && !state.Descriptor.Supports(platform))
+                    throw new InvalidOperationException("当前音源不支持" + platform.Label + "，请切换音源后重试");
+            var distinct = playlists.GroupBy(item => item.Platform.Id + ":" + item.Id).Select(group => group.First()).ToList();
+            foreach (var collection in distinct)
                 Emit("ITEM", PayloadCodec.FromCollection(collection, "playlist", "flac"));
-            Ok("找到 " + playlists.Select(item => item.Id).Distinct().Count() + " 个歌单");
+            Ok("找到 " + distinct.Count + " 个歌单");
         }
 
         private static void EmitPage(OnlinePage result, int limit) => Emit("PAGE",
@@ -341,7 +365,7 @@ namespace LxMusic.Bridge.Online
             if (payload.Kind == "album")
                 page = OnlineCollectionSearch.AlbumTracks(collection, 1);
             else if (payload.Kind == "playlist")
-                page = new OnlinePlaylistService(repository).Tracks(collection, 1);
+                page = new OnlinePlaylistService(repository).AllTracks(collection);
             else if (payload.Kind == "artist")
                 page = ArtistCatalog.Tracks(collection, 1, 100);
             else throw new InvalidOperationException("所选项目不是专辑、歌手或歌单");

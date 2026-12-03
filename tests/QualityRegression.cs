@@ -805,6 +805,12 @@ lx.send(lx.EVENT_NAMES.inited,{sources:{wy:{type:'music',actions:['musicUrl'],qu
                 Console.WriteLine(checks + " source compatibility checks passed");
                 return 0;
             }
+            if (args.Contains("--kugou") || args.Contains("--kugou-live"))
+            {
+                checks += KugouPlaylistRegression.Run(profile, args.Contains("--kugou-live"));
+                Console.WriteLine(checks + " Kugou playlist/account checks passed");
+                return 0;
+            }
             if (args.Contains("--artist-apple"))
             {
                 checks += AppleQualityRegression.Run();
@@ -825,6 +831,8 @@ lx.send(lx.EVENT_NAMES.inited,{sources:{wy:{type:'music',actions:['musicUrl'],qu
             TestOrdering();
             checks += AppleQualityRegression.Run();
             checks += ArtistNavigationRegression.Run();
+            checks += KugouPlaylistRegression.Run(profile);
+            LxMusic.Bridge.AppPaths.Initialize(profile);
             TestBridge();
             TestLibrary();
             TestSourceManagement();

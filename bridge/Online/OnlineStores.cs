@@ -10,10 +10,10 @@ using Newtonsoft.Json.Linq;
 
 namespace LxMusic.Bridge.Online
 {
-    /// <summary>本地数据保护：使用 Windows DPAPI 加密敏感文本，失败时退化为明文。</summary>
+    /// <summary>本地数据保护：使用 Windows DPAPI；账号凭据禁止退化为明文。</summary>
     internal static class ProtectedFile
     {
-        public static void WriteAllText(string path, string content)
+        public static void WriteAllText(string path, string content, bool requireEncryption = false)
         {
             var plain = Encoding.UTF8.GetBytes(content ?? string.Empty);
             byte[] payload;
@@ -22,7 +22,7 @@ namespace LxMusic.Bridge.Online
                 payload = ProtectedData.Protect(plain, null, DataProtectionScope.CurrentUser);
                 payload = Combine(new byte[] { 1 }, payload);
             }
-            catch
+            catch when (!requireEncryption)
             {
                 payload = Combine(new byte[] { 0 }, plain);
             }
@@ -336,8 +336,15 @@ namespace LxMusic.Bridge.Online
             lock (_sync)
             {
                 EnsureLoaded();
+                _accounts.TryGetValue(platform.Id, out var previous);
                 _accounts[platform.Id] = new StoredOnlineAccount { Summary = summary, Cookie = normalized };
-                Persist();
+                try { Persist(); }
+                catch
+                {
+                    if (previous == null) _accounts.Remove(platform.Id);
+                    else _accounts[platform.Id] = previous;
+                    throw;
+                }
             }
             return summary;
         }
@@ -347,20 +354,24 @@ namespace LxMusic.Bridge.Online
             lock (_sync)
             {
                 EnsureLoaded();
-                if (_accounts.Remove(platform.Id)) Persist();
+                if (!_accounts.TryGetValue(platform.Id, out var previous)) return;
+                _accounts.Remove(platform.Id);
+                try { Persist(); }
+                catch { _accounts[platform.Id] = previous; throw; }
             }
         }
 
         private void EnsureLoaded()
         {
             if (_loaded) return;
-            _loaded = true;
             _accounts = new Dictionary<string, StoredOnlineAccount>(StringComparer.OrdinalIgnoreCase);
             var text = ProtectedFile.ReadAllText(_filePath);
-            if (string.IsNullOrWhiteSpace(text)) return;
+            if (!System.IO.File.Exists(_filePath)) { _loaded = true; return; }
+            if (string.IsNullOrWhiteSpace(text)) throw new InvalidOperationException("账号文件无法读取，已保留原文件，请检查文件权限或恢复备份");
             try
             {
-                var list = JsonConvert.DeserializeObject<List<StoredOnlineAccountDto>>(text) ?? new List<StoredOnlineAccountDto>();
+                var list = JsonConvert.DeserializeObject<List<StoredOnlineAccountDto>>(text)
+                    ?? throw new InvalidOperationException("账号列表为空值");
                 foreach (var item in list)
                 {
                     if (item == null || string.IsNullOrWhiteSpace(item.Cookie)) continue;
@@ -377,10 +388,12 @@ namespace LxMusic.Bridge.Online
                         }
                     };
                 }
+                _loaded = true;
             }
             catch
             {
                 _accounts.Clear();
+                throw new InvalidOperationException("账号文件格式无效，已保留原文件，请恢复备份后重试");
             }
         }
 
@@ -396,10 +409,11 @@ namespace LxMusic.Bridge.Online
                     AuthorizedAt = a.Summary.AuthorizedAt,
                     Cookie = a.Cookie
                 }).ToList();
-                ProtectedFile.WriteAllText(_filePath, JsonConvert.SerializeObject(list, Formatting.Indented));
+                ProtectedFile.WriteAllText(_filePath, JsonConvert.SerializeObject(list, Formatting.Indented), requireEncryption: true);
             }
             catch
             {
+                throw new InvalidOperationException("无法安全保存账号，请检查 Windows 用户权限后重试");
             }
         }
 
