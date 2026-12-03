@@ -11,5 +11,6 @@
     <Compile Include="QualityRegression.cs" />
     <Compile Include="AppleQualityRegression.cs" />
     <Compile Include="ArtistNavigationRegression.cs" />
+    <Compile Include="SourceUpdateRegression.cs" />
   </ItemGroup>
 </Project>

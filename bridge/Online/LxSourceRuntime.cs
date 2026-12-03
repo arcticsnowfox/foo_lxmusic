@@ -69,13 +69,18 @@ namespace LxMusic.Bridge.Online
             var runtime = new LxSourceRuntime(script, key);
             runtime._thread.SetApartmentState(ApartmentState.MTA);
             runtime._thread.Start();
-            if (!runtime._initialized.Task.Wait(timeout))
+            try
+            {
+                if (!runtime._initialized.Task.Wait(timeout))
+                    throw new TimeoutException("在线音源初始化超时");
+                runtime._initialized.Task.GetAwaiter().GetResult();
+                return runtime;
+            }
+            catch
             {
                 runtime.Dispose();
-                throw new TimeoutException("在线音源初始化超时");
+                throw;
             }
-            runtime._initialized.Task.GetAwaiter().GetResult();
-            return runtime;
         }
 
         private void ThreadLoop()
@@ -108,6 +113,9 @@ namespace LxMusic.Bridge.Online
         private void BuildEngine()
         {
             var engine = new Engine(options => options
+                // Source scripts such as ikun v3 verify their function text.
+                // Match JavaScript hosts instead of returning native-code placeholders.
+                .RetainFunctionSourceText(true)
                 .LimitRecursion(256)
                 .MaxStatements(4_000_000)
                 .CatchClrExceptions(ex => ex is ArgumentException || ex is FormatException ||

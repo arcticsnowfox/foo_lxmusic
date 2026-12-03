@@ -320,6 +320,18 @@ lx.send(lx.EVENT_NAMES.inited, { sources: { tx: { type: 'music', actions: ['musi
 
     static void TestCompatibility()
     {
+        const string retainedSourceScript = @"
+function checksum( value ) { /* 保留原始文本 */ return value + 1; }
+const expected = 'function checksum( value ) { /* 保留原始文本 */ return value + 1; }';
+if (checksum.toString() !== expected) throw new Error('function source text was not preserved');
+lx.on(lx.EVENT_NAMES.request, () => checksum.toString() === expected ? 'https://fixture.invalid/source-preserved' : null);
+lx.send(lx.EVENT_NAMES.inited,{sources:{tx:{type:'music',actions:['musicUrl'],qualitys:['flac']}}});
+";
+        using (var runtime = LxSourceRuntime.Create(retainedSourceScript, "source-text", TimeSpan.FromSeconds(5)))
+        {
+            var result = runtime.InvokeAsync("musicUrl", "tx", "{}", TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+            Check(result.Contains("source-preserved"), "source integrity changed during a playback callback");
+        }
         Check(OnlinePlaylistInputParser.QqNumber("QQ：123456") == "123456",
             "prefixed QQ number was not recognized");
         Check(OnlinePlaylistInputParser.QqNumber(" 123456 ") == "123456",
@@ -786,6 +798,13 @@ lx.send(lx.EVENT_NAMES.inited,{sources:{wy:{type:'music',actions:['musicUrl'],qu
         Directory.CreateDirectory(profile);
         try
         {
+            if (args.Contains("--source-compat"))
+            {
+                TestCompatibility();
+                checks += SourceUpdateRegression.Run(Path.Combine(profile, "source-updates"));
+                Console.WriteLine(checks + " source compatibility checks passed");
+                return 0;
+            }
             if (args.Contains("--artist-apple"))
             {
                 checks += AppleQualityRegression.Run();
@@ -810,6 +829,7 @@ lx.send(lx.EVENT_NAMES.inited,{sources:{wy:{type:'music',actions:['musicUrl'],qu
             TestLibrary();
             TestSourceManagement();
             TestSourceUpdateAlert();
+            checks += SourceUpdateRegression.Run(Path.Combine(profile, "source-updates"));
             TestCompatibility();
             TestUpdates();
             TestSearchPagination();
