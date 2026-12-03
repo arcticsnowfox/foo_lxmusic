@@ -91,6 +91,18 @@ static class QualityRegression
         Check(!OnlineMusicRepository.IsEquivalentPlaybackTrack(original,
                 new OnlineTrack { Title = "下雨了", Artist = "薛之谦", DurationMs = 350000 }),
             "a materially different recording duration was accepted");
+        var appleCredit = new OnlineTrack
+        {
+            Title = "赦 (《子夜归》电视剧陷爱纠葛片尾曲)",
+            Artist = "袁娅维 TIA RAY",
+            DurationMs = 259000
+        };
+        Check(OnlineMusicRepository.IsEquivalentPlaybackTrack(appleCredit,
+                new OnlineTrack { Title = "赦", Artist = "袁娅维", DurationMs = 259300 }),
+            "credited Apple title and artist alias did not match the same QQ recording");
+        Check(!OnlineMusicRepository.IsEquivalentPlaybackTrack(appleCredit,
+                new OnlineTrack { Title = "赦 (Live)", Artist = "袁娅维", DurationMs = 259300 }),
+            "credited Apple title accepted a different live version");
         var supported = new List<string> { "128k", "320k", "lossless", "flac", "flac24bit", "hires", "master", "unknown" };
         Check(OnlineMusicRepository.QualityTokensFor(OnlineQuality.Lossless, supported)
             .SequenceEqual(new[] { "lossless", "master", "flac24bit", "320k", "128k" }), "requested quality/alias priority incorrect");

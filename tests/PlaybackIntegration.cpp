@@ -50,6 +50,11 @@ public:
                         file_info_impl info;
                         decoder->get_info(0, info, fb2k::noAbort);
                         const auto source = info.meta_get("LX_SOURCE", 0);
+                        const auto title = info.meta_get("TITLE", 0);
+                        if (!title || std::string(title).find(" — ") == std::string::npos)
+                            throw std::runtime_error("Stock title did not use the search-result display order");
+                        if (info.meta_get("ARTIST", 0) || info.meta_get("ALBUM", 0))
+                            throw std::runtime_error("Combined display retained separate artist or album metadata");
                         output << "TRACK " << count << " source=" << (source ? source : "unknown")
                             << " rate=" << chunk.get_sample_rate() << " channels=" << chunk.get_channels()
                             << " seconds=" << seconds << " seek120=OK\n" << std::flush;

@@ -114,6 +114,13 @@ private:
             check(render(info, formats[1].c_str()).empty(), "Combined display retained a separate track-number column");
             check(render(info, formats[2].c_str()) == expected_display[mode],
                 "Search-result display mode did not render the configured order");
+            file_info_impl stock;
+            payload_to_info(payload, stock);
+            check(strcmp(stock.meta_get("TITLE", 0), expected_display[mode]) == 0,
+                "Stock title metadata did not use the configured search-result order");
+            check(!stock.meta_exists("ARTIST") && !stock.meta_exists("ALBUM") &&
+                !stock.meta_exists("ALBUM ARTIST") && !stock.meta_exists("TRACKNUMBER"),
+                "Combined display retained metadata that ordinary theme columns show before the title");
         }
         set_search_result_display_mode(3);
         file_info_impl local;

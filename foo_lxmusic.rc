@@ -195,7 +195,7 @@ FONT 9, "Microsoft YaHei UI", 400, 0, 0x1
 BEGIN
     LTEXT           "搜索结果显示：",IDC_STATIC,10,8,70,10
     COMBOBOX        IDC_LX_SEARCH_DISPLAY,85,5,335,120,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT           "作用于 LX 标题列；歌名优先或仅歌名会隐藏该行的艺术家/专辑和音轨号。",IDC_STATIC,85,22,335,10
+    LTEXT           "新搜索会按所选顺序显示；分列模式保留独立艺术家/专辑和音轨号。",IDC_STATIC,85,22,335,10
     CONTROL         "自动检查组件更新（启动后检查，随后定期检查）",IDC_LX_AUTO_UPDATES,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,40,410,12
     CONTROL         "下载前显示临时设置（关闭后使用精简下载窗口）",IDC_LX_DOWNLOAD_OVERRIDES,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,60,410,12
     CONTROL         "歌曲搜索结果固定替换到指定播放列表",IDC_LX_FIXED_SEARCH_PLAYLIST,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,80,410,12

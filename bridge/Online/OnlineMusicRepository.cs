@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -412,7 +413,18 @@ namespace LxMusic.Bridge.Online
             {
                 var appleSource = Sources.Current;
                 if (state.Imported && AppleHlsPlayback.CanResolve(appleSource))
-                    return AppleHlsPlayback.Resolve(this, track, requested, excluded, appleSource, onAttempt);
+                {
+                    try
+                    {
+                        return AppleHlsPlayback.Resolve(this, track, requested, excluded, appleSource, onAttempt);
+                    }
+                    catch (Exception appleError)
+                    {
+                        if (!allowEquivalentPlaybackFallback) throw;
+                        try { return ResolveEquivalentTrack(track, requested, onAttempt); }
+                        catch { throw new InvalidOperationException(SourceError(appleError), appleError); }
+                    }
+                }
                 throw new InvalidOperationException("当前音源不支持 Apple Music 完整播放，请切换到 IQON 音源");
             }
             var tokens = RemainingQualityTokens(track, requested, excluded);
@@ -469,12 +481,12 @@ namespace LxMusic.Bridge.Online
             var state = Sources.State;
             var order = new[] { OnlinePlatform.Kugou, OnlinePlatform.Netease, OnlinePlatform.Kuwo,
                 OnlinePlatform.Qq };
-            var query = source.Title.Trim() + " " + PrimaryArtist(source.Artist);
+            var query = EquivalentTitle(source.Title).Trim() + " " + (source.Artist ?? string.Empty).Trim();
             foreach (var platform in order.Where(item =>
                 !ReferenceEquals(item, source.Platform) && state.Descriptor.Supports(item)))
             {
                 OnlineSearchPage page;
-                try { page = Search(platform, query, 1, 10); }
+                try { page = Search(platform, query, 1, 30); }
                 catch { continue; }
 
                 foreach (var candidate in page.Tracks.Where(item => IsEquivalentPlaybackTrack(source, item)))
@@ -494,21 +506,45 @@ namespace LxMusic.Bridge.Online
         internal static bool IsEquivalentPlaybackTrack(OnlineTrack source, OnlineTrack candidate)
         {
             if (source == null || candidate == null ||
-                NormalizeTrackText(source.Title) != NormalizeTrackText(candidate.Title))
+                !SameEquivalentTitle(source.Title, candidate.Title))
                 return false;
-            string[] punctuation = { "、", ",", "，", "/", "&", ";", "；" };
-            var sourceArtists = (source.Artist ?? string.Empty).Split(punctuation, StringSplitOptions.RemoveEmptyEntries)
-                .Select(NormalizeTrackText).Where(item => item.Length > 0).ToHashSet(StringComparer.Ordinal);
-            var candidateArtists = (candidate.Artist ?? string.Empty).Split(punctuation, StringSplitOptions.RemoveEmptyEntries)
-                .Select(NormalizeTrackText).Where(item => item.Length > 0).ToHashSet(StringComparer.Ordinal);
+            var sourceArtists = ArtistTokens(source.Artist);
+            var candidateArtists = ArtistTokens(candidate.Artist);
             if (!sourceArtists.Overlaps(candidateArtists)) return false;
             return source.DurationMs <= 0 || candidate.DurationMs <= 0 ||
                 Math.Abs(source.DurationMs - candidate.DurationMs) <= 15000;
         }
 
-        private static string PrimaryArtist(string value) =>
-            (value ?? string.Empty).Split(new[] { "、", ",", "，", "/", "&", ";", "；" },
-                StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim() ?? string.Empty;
+        private static bool SameEquivalentTitle(string source, string candidate)
+        {
+            var sourceTitle = NormalizeTrackText(source);
+            var candidateTitle = NormalizeTrackText(candidate);
+            if (sourceTitle.Length > 0 && sourceTitle == candidateTitle) return true;
+            var baseTitle = NormalizeTrackText(EquivalentTitle(source));
+            return baseTitle.Length > 0 &&
+                (baseTitle == candidateTitle || baseTitle == NormalizeTrackText(EquivalentTitle(candidate)));
+        }
+
+        private static HashSet<string> ArtistTokens(string value)
+        {
+            var split = new Regex(@"[、,，/;&；]|\s+|\bfeat\.?\b|\bfeaturing\b|\s+with\s+",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            var result = split.Split(TextUtil.HtmlDecode(value ?? string.Empty))
+                .Select(NormalizeTrackText).Where(item => item.Length > 0)
+                .ToHashSet(StringComparer.Ordinal);
+            var compact = NormalizeTrackText(value);
+            if (compact == "袁娅维tiaray" || compact == "tiaray袁娅维") result.Add("袁娅维");
+            return result;
+        }
+
+        private static string EquivalentTitle(string value)
+        {
+            var title = Regex.Replace(value ?? string.Empty, @"\s*[-－—]\s*《.*$", string.Empty).Trim();
+            title = Regex.Replace(title,
+                @"\s*[（(][^()（）]*(?:片尾曲|主题曲|插曲|电视剧|电影|影视|动画|原声|OST).*?[)）]\s*$",
+                string.Empty, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant).Trim();
+            return title.Length > 0 ? title : (value ?? string.Empty).Trim();
+        }
 
         private static string NormalizeTrackText(string value)
         {

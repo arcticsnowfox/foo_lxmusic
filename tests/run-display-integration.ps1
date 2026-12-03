@@ -20,10 +20,18 @@ foreach ($name in @('foo_ui_std.dll', 'foo_input_std.dll')) {
 Copy-Item -LiteralPath (Join-Path $project "build\display-test-$Platform\foo_lxmusic.dll") -Destination $component -Force
 $report = Join-Path $testRoot 'profile\display-test.txt'
 if (Test-Path -LiteralPath $report) { Remove-Item -LiteralPath $report }
-# /quiet runs an isolated host fixture, which writes a report and exits itself.
+$running = Join-Path $testRoot 'profile\running'
+if (Test-Path -LiteralPath $running) { Remove-Item -LiteralPath $running }
+# The test component writes a report and exits the isolated host itself.
 # No UI automation or user profile changes are involved.
-$process = Start-Process -FilePath (Join-Path $testRoot 'foobar2000.exe') -WorkingDirectory $testRoot -ArgumentList '/quiet' -WindowStyle Hidden -PassThru
-if (-not $process.WaitForExit(30000)) { throw "Display fixture did not exit: $testRoot" }
+$process = Start-Process -FilePath (Join-Path $testRoot 'foobar2000.exe') -WorkingDirectory $testRoot -WindowStyle Hidden -PassThru
+try {
+    if (-not $process.WaitForExit(30000)) { throw "Display fixture did not exit: $testRoot" }
+} finally {
+    if (-not $process.HasExited -and $process.Path -eq (Join-Path $testRoot 'foobar2000.exe')) {
+        Stop-Process -Id $process.Id -Force
+    }
+}
 if (-not (Test-Path -LiteralPath $report)) { throw "Display fixture produced no report (exit $($process.ExitCode))" }
 $result = Get-Content -LiteralPath $report -Raw
 Write-Output "$Platform $result"

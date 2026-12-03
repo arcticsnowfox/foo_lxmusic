@@ -1,4 +1,9 @@
 static int checks;
+static int test_search_display_mode = 3;
+namespace lxmusic {
+int search_result_display_mode() { return test_search_display_mode; }
+void set_search_result_display_mode(int mode) { test_search_display_mode = mode; }
+}
 static void check(bool value, const char* message) { ++checks; if (!value) throw std::runtime_error(message); }
 template<typename F> void rejects(F action, const char* message) {
     bool failed = false; try { action(); } catch (...) { failed = true; } check(failed, message);
@@ -170,6 +175,14 @@ int main() {
         collection.fields[pf_title] = "测试专辑";
         collection.fields[pf_artist] = "测试歌手";
         check(collection_result_label(collection) == "测试专辑 — 测试歌手", "album artist was not displayed");
+        set_search_result_display_mode(0);
+        check(collection_result_label(collection) == "测试专辑 — 测试歌手", "title-first browser label was not applied");
+        set_search_result_display_mode(1);
+        check(collection_result_label(collection) == "测试歌手 — 测试专辑", "artist-first browser label was not applied");
+        set_search_result_display_mode(2);
+        check(collection_result_label(collection) == "测试专辑", "title-only browser label was not applied");
+        set_search_result_display_mode(3);
+        check(collection_result_label(collection) == "测试专辑 — 测试歌手", "separate browser label changed");
         auto automatic = resolve_search_playlist_placement("LX QQ音乐 单曲 - 晴天", false, "");
         check(automatic.name == "LX QQ音乐 单曲 - 晴天" && automatic.create_new,
             "automatic search playlist placement was not preserved");
