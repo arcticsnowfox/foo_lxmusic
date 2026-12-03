@@ -78,6 +78,19 @@ static class QualityRegression
 
     static void TestOrdering()
     {
+        var original = new OnlineTrack { Title = "下雨了", Artist = "薛之谦", DurationMs = 269000 };
+        var equivalent = new OnlineTrack { Title = "下雨了", Artist = "薛之谦;李泽华", DurationMs = 270000 };
+        Check(OnlineMusicRepository.IsEquivalentPlaybackTrack(original, equivalent),
+            "exact title and primary artist were not accepted for playback fallback");
+        Check(!OnlineMusicRepository.IsEquivalentPlaybackTrack(original,
+                new OnlineTrack { Title = "下雨了 (Live)", Artist = "薛之谦", DurationMs = 269000 }),
+            "a live version was mistaken for the studio recording");
+        Check(!OnlineMusicRepository.IsEquivalentPlaybackTrack(original,
+                new OnlineTrack { Title = "下雨了", Artist = "其他歌手", DurationMs = 269000 }),
+            "a different artist was accepted for playback fallback");
+        Check(!OnlineMusicRepository.IsEquivalentPlaybackTrack(original,
+                new OnlineTrack { Title = "下雨了", Artist = "薛之谦", DurationMs = 350000 }),
+            "a materially different recording duration was accepted");
         var supported = new List<string> { "128k", "320k", "lossless", "flac", "flac24bit", "hires", "master", "unknown" };
         Check(OnlineMusicRepository.QualityTokensFor(OnlineQuality.Lossless, supported)
             .SequenceEqual(new[] { "lossless", "master", "flac24bit", "320k", "128k" }), "requested quality/alias priority incorrect");

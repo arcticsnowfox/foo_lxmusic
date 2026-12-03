@@ -404,7 +404,8 @@ namespace LxMusic.Bridge.Online
         }
 
         public ResolvedOnlineMedia Resolve(OnlineTrack track, OnlineQuality requested,
-            IEnumerable<string> excluded = null, Action<string> onAttempt = null)
+            IEnumerable<string> excluded = null, Action<string> onAttempt = null,
+            bool allowEquivalentPlaybackFallback = false)
         {
             var state = Sources.State;
             if (ReferenceEquals(track.Platform, OnlinePlatform.Apple))
@@ -444,7 +445,75 @@ namespace LxMusic.Bridge.Online
                 }
             }
 
-            throw new InvalidOperationException(SourceError(lastError ?? new InvalidOperationException("未知错误")), lastError);
+            lastError = lastError ?? new InvalidOperationException("未知错误");
+            if (allowEquivalentPlaybackFallback && CanTryAnotherQuality(lastError))
+            {
+                try { return ResolveEquivalentTrack(track, requested, onAttempt); }
+                catch { }
+            }
+            throw new InvalidOperationException(SourceError(lastError), lastError);
+        }
+
+        private ResolvedOnlineMedia ResolveEquivalentTrack(OnlineTrack source, OnlineQuality requested,
+            Action<string> onAttempt)
+        {
+            if (string.IsNullOrWhiteSpace(source?.Title) || string.IsNullOrWhiteSpace(source.Artist))
+                throw new InvalidOperationException("当前歌曲缺少同名同歌手回退信息");
+
+            var state = Sources.State;
+            var order = new[] { OnlinePlatform.Kugou, OnlinePlatform.Netease, OnlinePlatform.Kuwo,
+                OnlinePlatform.Qq };
+            var query = source.Title.Trim() + " " + PrimaryArtist(source.Artist);
+            foreach (var platform in order.Where(item =>
+                !ReferenceEquals(item, source.Platform) && state.Descriptor.Supports(item)))
+            {
+                OnlineSearchPage page;
+                try { page = Search(platform, query, 1, 10); }
+                catch { continue; }
+
+                foreach (var candidate in page.Tracks.Where(item => IsEquivalentPlaybackTrack(source, item)))
+                {
+                    try
+                    {
+                        // The recursive call intentionally disables another
+                        // equivalent-platform search so failures stay bounded.
+                        return Resolve(candidate, requested, null, onAttempt, false);
+                    }
+                    catch { }
+                }
+            }
+            throw new InvalidOperationException("原平台没有可用地址，且没有找到可播放的同名同歌手版本");
+        }
+
+        internal static bool IsEquivalentPlaybackTrack(OnlineTrack source, OnlineTrack candidate)
+        {
+            if (source == null || candidate == null ||
+                NormalizeTrackText(source.Title) != NormalizeTrackText(candidate.Title))
+                return false;
+            string[] punctuation = { "、", ",", "，", "/", "&", ";", "；" };
+            var sourceArtists = (source.Artist ?? string.Empty).Split(punctuation, StringSplitOptions.RemoveEmptyEntries)
+                .Select(NormalizeTrackText).Where(item => item.Length > 0).ToHashSet(StringComparer.Ordinal);
+            var candidateArtists = (candidate.Artist ?? string.Empty).Split(punctuation, StringSplitOptions.RemoveEmptyEntries)
+                .Select(NormalizeTrackText).Where(item => item.Length > 0).ToHashSet(StringComparer.Ordinal);
+            if (!sourceArtists.Overlaps(candidateArtists)) return false;
+            return source.DurationMs <= 0 || candidate.DurationMs <= 0 ||
+                Math.Abs(source.DurationMs - candidate.DurationMs) <= 15000;
+        }
+
+        private static string PrimaryArtist(string value) =>
+            (value ?? string.Empty).Split(new[] { "、", ",", "，", "/", "&", ";", "；" },
+                StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim() ?? string.Empty;
+
+        private static string NormalizeTrackText(string value)
+        {
+            var normalized = (TextUtil.HtmlDecode(value) ?? string.Empty)
+                .Normalize(NormalizationForm.FormKC).ToLowerInvariant();
+            var builder = new StringBuilder(normalized.Length);
+            foreach (var ch in normalized)
+            {
+                if (char.IsLetterOrDigit(ch)) builder.Append(ch);
+            }
+            return builder.ToString();
         }
 
         public static List<string> QualityTokensFor(OnlineQuality quality, List<string> supported,

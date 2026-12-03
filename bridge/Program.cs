@@ -403,7 +403,7 @@ namespace LxMusic.Bridge.Online
             {
                 tried.Add(quality);
                 Emit("TRIED", quality);
-            });
+            }, allowEquivalentPlaybackFallback: true);
             Emit("URL", PayloadCodec.EncodeText(media.Url), media.Quality?.Id ?? wanted.Id,
                 PayloadCodec.EncodeText(media.MimeType ?? string.Empty));
             var remaining = string.Equals(media.SourceQuality, "preview", StringComparison.OrdinalIgnoreCase) ||
