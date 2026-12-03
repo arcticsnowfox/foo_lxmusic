@@ -1,23 +1,23 @@
 {
-  "tag_name": "v0.1.20",
-  "html_url": "https://github.com/lumiliya2009/foo_lxmusic/releases/tag/v0.1.20",
+  "tag_name": "v0.1.21",
+  "html_url": "https://github.com/lumiliya2009/foo_lxmusic/releases/tag/v0.1.21",
   "draft": false,
   "prerelease": false,
-  "changelog": "- 支持 Apple Music。\n- 单曲右键新增“查看歌手的所有歌曲”和“查看歌手的所有专辑”，菜单显示具体歌手名。\n- 修复 Apple Music 选择格式与实际播放格式不符的问题。\n- 修复安装目录含空格时 Apple Music 无法播放的问题。\n- 修复单曲下载未遵循“下载前临时设置”开关的问题。",
+  "changelog": "- 修复 ikun 音源无法更新到 v3 的问题。\n- 兼容 v3 新脚本，修复初始化超时，确保更新后可以正常播放。\n- 修复音源更新失败只显示更新提示的问题，保留原脚本并显示失败原因。",
   "assets": [
     {
-      "name": "foo_lxmusic-0.1.20-fb1-x86.fb2k-component",
-      "size": 2059714,
+      "name": "foo_lxmusic-0.1.21-fb1-x86.fb2k-component",
+      "size": 2060321,
       "state": "uploaded",
-      "browser_download_url": "https://github.com/lumiliya2009/foo_lxmusic/releases/download/v0.1.20/foo_lxmusic-0.1.20-fb1-x86.fb2k-component",
-      "digest": "sha256:6b0cd9d69bfabdbd983a9d3a116823cbabffb28039bd176e46f11b4e4eb697b2"
+      "browser_download_url": "https://github.com/lumiliya2009/foo_lxmusic/releases/download/v0.1.21/foo_lxmusic-0.1.21-fb1-x86.fb2k-component",
+      "digest": "sha256:2ad3bf961ed7ed5100737ef69efafc9bb4733c1090bd52144042512d56cbe32c"
     },
     {
-      "name": "foo_lxmusic-0.1.20-fb2-x64.fb2k-component",
-      "size": 2091937,
+      "name": "foo_lxmusic-0.1.21-fb2-x64.fb2k-component",
+      "size": 2092543,
       "state": "uploaded",
-      "browser_download_url": "https://github.com/lumiliya2009/foo_lxmusic/releases/download/v0.1.20/foo_lxmusic-0.1.20-fb2-x64.fb2k-component",
-      "digest": "sha256:148a1f62641f7041dbe92c2541562179a82a44bc0abfa9fae3a3256647e18d38"
+      "browser_download_url": "https://github.com/lumiliya2009/foo_lxmusic/releases/download/v0.1.21/foo_lxmusic-0.1.21-fb2-x64.fb2k-component",
+      "digest": "sha256:0be754017eb1506d23e6f0e5f1e3bcdc1d32e5ce117cfd6c22b50a968b388278"
     }
   ]
 }

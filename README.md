@@ -2,14 +2,14 @@
 
 支持多音源切换、在线搜索与播放、歌词、音质回退、专辑和封面下载。
 
-Apple Music 支持单曲、专辑和歌手浏览。使用 IQON 音源时可播放完整曲目，包括 AAC、无损 ALAC；默认使用 AAC 256K，切换音质菜单只显示该曲目支持的档位。切换到其他音源时不会显示 Apple Music。选择格式后会核对实际音轨，不再自动改播其他格式。
+兼容 ikun v3 音源，可通过“管理音源 → 检查更新”直接更新已有脚本。Apple Music 原外部目录接口自 2026-12-03 检查时返回 HTTP 410（服务方提示已停用），目前暂不可用。
 
 单首在线歌曲的右键菜单提供“查看歌手名的所有歌曲”和“查看歌手名的所有专辑”，支持 QQ 音乐、酷狗音乐、网易云音乐和 Apple Music，可翻页浏览。合唱曲目默认查看首位歌手。
 
 ## 下载
 
-- [foobar2000 v1.x · 32 位](https://github.com/lumiliya2009/foo_lxmusic/releases/download/v0.1.20/foo_lxmusic-0.1.20-fb1-x86.fb2k-component)
-- [foobar2000 v2.x · 64 位](https://github.com/lumiliya2009/foo_lxmusic/releases/download/v0.1.20/foo_lxmusic-0.1.20-fb2-x64.fb2k-component)
+- [foobar2000 v1.x · 32 位](https://github.com/lumiliya2009/foo_lxmusic/releases/download/v0.1.21/foo_lxmusic-0.1.21-fb1-x86.fb2k-component)
+- [foobar2000 v2.x · 64 位](https://github.com/lumiliya2009/foo_lxmusic/releases/download/v0.1.21/foo_lxmusic-0.1.21-fb2-x64.fb2k-component)
 
 ## 使用
 

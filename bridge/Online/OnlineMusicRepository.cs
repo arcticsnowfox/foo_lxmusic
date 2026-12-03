@@ -99,52 +99,77 @@ namespace LxMusic.Bridge.Online
 
         public SourceUpdateResult UpdateSource(string id, string revision, Action<string> progress = null)
         {
+            return UpdateSource(id, revision, progress, source =>
+            {
+                using (var runtime = LxSourceRuntime.Create(source.Script, BuildRuntimeKey(source.Script), TimeSpan.FromSeconds(25)))
+                    return runtime.UpdateChecked.Wait(TimeSpan.FromSeconds(12)) ? runtime.UpdateChecked.Result : null;
+            }, url =>
+            {
+                var response = OnlineHttp.Execute(url, maxBytes: 2 * 1024 * 1024, useSystemProxy: true);
+                if (!response.Ok) throw new InvalidOperationException(HttpError(response.StatusCode));
+                return response.Body;
+            });
+        }
+
+        internal SourceUpdateResult UpdateSource(string id, string revision, Action<string> progress,
+            Func<StoredOnlineSource, SourceUpdateNotice> checkUpdate, Func<string, string> download)
+        {
             var source = Sources.Find(id);
             if (OnlineSourceStore.Revision(source) != revision)
                 throw new InvalidOperationException("音源已被其他操作修改，请重新打开后再更新");
             SourceUpdateNotice notice = null;
+            var checkFailed = false;
             progress?.Invoke("正在执行音源内置更新检查…");
-            try
-            {
-                using (var runtime = LxSourceRuntime.Create(source.Script, BuildRuntimeKey(source.Script), TimeSpan.FromSeconds(25)))
-                {
-                    if (runtime.UpdateChecked.Wait(TimeSpan.FromSeconds(12))) notice = runtime.UpdateChecked.Result;
-                }
-            }
-            catch
-            {
-                throw new InvalidOperationException("音源自检失败，请先编辑或重新导入；原音源未修改");
-            }
+            try { notice = checkUpdate(source); }
+            catch { checkFailed = true; }
             progress?.Invoke(notice == null ? "未收到更新提示，正在读取音源地址…" : "正在读取音源更新地址…");
 
             var candidates = new List<string>();
             if (notice != null && !string.IsNullOrWhiteSpace(notice.Url)) candidates.Add(notice.Url);
-            else if (notice == null && !string.IsNullOrWhiteSpace(source.Url)) candidates.Add(source.Url);
-            foreach (var candidate in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
+            if (!string.IsNullOrWhiteSpace(source.Url)) candidates.Add(source.Url);
+            var failure = string.Empty;
+            // Paths and query strings can be case-sensitive, including subscription keys.
+            foreach (var candidate in candidates.Distinct(StringComparer.Ordinal))
             {
+                string script;
                 try
                 {
-                    var response = OnlineHttp.Execute(candidate, maxBytes: 2 * 1024 * 1024, useSystemProxy: true);
-                    if (!response.Ok) continue;
-                    var script = response.Body.TrimStart('\uFEFF');
-                    if (script.Length < 32) continue;
-                    progress?.Invoke("正在验证新版音源脚本…");
-                    var descriptor = ValidateScript(script);
-                    Sources.ReplaceScript(id, revision, script, descriptor);
-                    ResetRuntimeOnly();
-                    progress?.Invoke("音源更新完成");
-                    return new SourceUpdateResult { Descriptor = descriptor };
+                    script = (download(candidate) ?? string.Empty).TrimStart('\uFEFF');
                 }
                 catch
                 {
-                    // A source may return a human-facing update page. Keep the
-                    // alert and let the UI offer to open it.
+                    failure = "新版音源下载失败，请检查网络后重试；原音源未修改";
+                    continue;
                 }
+                var start = script.TrimStart();
+                if (start.StartsWith("<!doctype html", StringComparison.OrdinalIgnoreCase) ||
+                    start.StartsWith("<html", StringComparison.OrdinalIgnoreCase)) continue;
+                if (script.Length < 32 || Encoding.UTF8.GetByteCount(script) > 2 * 1024 * 1024 || script.IndexOf('\0') >= 0)
+                {
+                    failure = "更新地址未返回有效的音源脚本；原音源未修改";
+                    continue;
+                }
+                progress?.Invoke("正在验证新版音源脚本…");
+                LxSourceDescriptor descriptor;
+                try { descriptor = ValidateScript(script); }
+                catch
+                {
+                    failure = "新版音源脚本校验或初始化失败，请更新组件或稍后重试；原音源未修改";
+                    continue;
+                }
+                // Storage conflicts must reach the caller, never be disguised as
+                // a web-page update notice or retried over a concurrent edit.
+                Sources.ReplaceScript(id, revision, script, descriptor);
+                ResetRuntimeOnly();
+                progress?.Invoke("音源更新完成");
+                return new SourceUpdateResult { Descriptor = descriptor };
             }
+            if (failure.Length > 0) throw new InvalidOperationException(failure);
             if (notice != null) {
                 progress?.Invoke("音源提供更新提示");
                 return new SourceUpdateResult { Notice = notice };
             }
+            if (checkFailed) throw new InvalidOperationException("音源自检失败且没有可用的更新地址；原音源未修改");
             throw new InvalidOperationException("没有发现可下载的新版音源");
         }
 
