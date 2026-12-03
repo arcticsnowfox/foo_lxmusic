@@ -76,16 +76,10 @@ bool is_ranking_payload(const Payload& payload) {
 
 std::string collection_result_label(const Payload& payload) {
     auto label = payload.get(pf_title);
-    const auto mode = search_result_display_mode();
     const auto& artist = payload.get(pf_artist);
-    if (!is_ranking_payload(payload) && !artist.empty()) {
-        if (mode == 0) label += " — " + artist;
-        else if (mode == 1) label = artist + " — " + label;
-        else if (mode == 2) label = payload.get(pf_title);
-    }
     if ((payload.get(pf_kind) == "album" ||
         (payload.get(pf_kind) == "playlist" && !is_ranking_payload(payload))) &&
-        !artist.empty() && mode == 3)
+        !artist.empty())
         label += " — " + artist;
     return label;
 }
@@ -250,8 +244,7 @@ bool uri_to_payload(const char* path, std::string& encoded, Payload* decoded) {
 }
 
 void payload_to_info(const Payload& payload, file_info& info) {
-    const auto& originalTitle = payload.get(pf_title);
-    info.meta_set("TITLE", originalTitle.c_str());
+    info.meta_set("TITLE", payload.get(pf_title).c_str());
     const bool navigation = payload.is_navigation();
     const bool ranking = is_ranking_payload(payload);
     // Empty tags still evaluate as present in title formatting (for example,
@@ -269,37 +262,6 @@ void payload_to_info(const Payload& payload, file_info& info) {
     if (!navigation && !ranking) {
         if (!payload.get(pf_artist).empty()) info.meta_set("ARTIST", payload.get(pf_artist).c_str());
         if (!payload.get(pf_album).empty()) info.meta_set("ALBUM", payload.get(pf_album).c_str());
-    }
-    if (payload.is_track()) {
-        const auto mode = search_result_display_mode();
-        std::string display;
-        if (mode == 0) {
-            display = payload.get(pf_title);
-            if (!payload.get(pf_artist).empty()) display += " — " + payload.get(pf_artist);
-            if (!payload.get(pf_album).empty()) display += " · " + payload.get(pf_album);
-        } else if (mode == 1) {
-            if (!payload.get(pf_artist).empty()) display = payload.get(pf_artist);
-            if (!payload.get(pf_album).empty())
-                display += (display.empty() ? "" : " · ") + payload.get(pf_album);
-            if (!display.empty()) display += " — ";
-            display += payload.get(pf_title);
-        } else if (mode == 2) {
-            display = payload.get(pf_title);
-        }
-        if (!display.empty()) {
-            // Stock foobar2000 title columns read TITLE and do not know about
-            // the optional LX columns. Apply the configured order there as
-            // well so the preference works without manually changing columns.
-            info.meta_set("TITLE", display.c_str());
-            info.meta_set("LX_SEARCH_DISPLAY", display.c_str());
-            // A theme may show independent artist, album and track-number
-            // columns before TITLE. Clear only those split fields in combined
-            // modes so their values cannot appear ahead of the requested order.
-            if (mode != 3) {
-                for (const auto field : { "ARTIST", "ALBUM", "ALBUM ARTIST", "TRACKNUMBER" })
-                    info.meta_remove_field(field);
-            }
-        }
     }
     info.meta_set("LX_SOURCE", payload.get(pf_platform_label).c_str());
     info.meta_set("LX_KIND", payload.get(pf_kind).c_str());

@@ -85,7 +85,6 @@ private:
         payload.fields[pf_album] = "测试专辑";
         payload.fields[pf_platform_label] = "QQ音乐";
         payload.fields[pf_duration_ms] = "245000";
-        set_search_result_display_mode(3);
         for (const auto kind : { "track", "album", "artist", "playlist" }) {
             payload.fields[pf_kind] = kind;
             payload.fields[pf_title] = "测试名称";
@@ -101,28 +100,6 @@ private:
         }
         payload.fields[pf_kind] = "track";
         payload.fields[pf_title] = "测试名称";
-        const char* expected_display[] = {
-            "测试名称 — 测试艺术家 · 测试专辑",
-            "测试艺术家 · 测试专辑 — 测试名称",
-            "测试名称"
-        };
-        for (int mode = 0; mode <= 2; ++mode) {
-            set_search_result_display_mode(mode);
-            file_info_impl info;
-            payload_to_info(payload, info);
-            check(render(info, formats[0].c_str()).empty(), "Combined display retained a separate artist/album column");
-            check(render(info, formats[1].c_str()).empty(), "Combined display retained a separate track-number column");
-            check(render(info, formats[2].c_str()) == expected_display[mode],
-                "Search-result display mode did not render the configured order");
-            file_info_impl stock;
-            payload_to_info(payload, stock);
-            check(strcmp(stock.meta_get("TITLE", 0), expected_display[mode]) == 0,
-                "Stock title metadata did not use the configured search-result order");
-            check(!stock.meta_exists("ARTIST") && !stock.meta_exists("ALBUM") &&
-                !stock.meta_exists("ALBUM ARTIST") && !stock.meta_exists("TRACKNUMBER"),
-                "Combined display retained metadata that ordinary theme columns show before the title");
-        }
-        set_search_result_display_mode(3);
         file_info_impl local;
         local.meta_set("TITLE", "本地歌曲 ?"); local.meta_set("ARTIST", "本地艺术家");
         local.meta_set("ALBUM ARTIST", "专辑艺术家"); local.meta_set("ALBUM", "本地专辑");

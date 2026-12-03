@@ -14,13 +14,11 @@
 
 | 列名 | 格式 | 对齐 |
 | --- | --- | --- |
-| LX 艺术家/专辑 | `$if(%lx_title_only%,,$if(%lx_search_display%,,%album artist% - %album%))` | 左 |
-| LX 音轨号 | `$if(%lx_title_only%,,$if(%lx_search_display%,,%tracknumber%))` | 右 |
-| LX 标题 | `$if(%lx_title_only%,%title%,$if(%lx_search_display%,%lx_search_display%,%title%[ '//' %track artist%]))` | 左 |
+| LX 艺术家/专辑 | `$if(%lx_title_only%,,%album artist% - %album%)` | 左 |
+| LX 音轨号 | `$if(%lx_title_only%,,%tracknumber%)` | 右 |
+| LX 标题 | `$if(%lx_title_only%,%title%,%title%[ '//' %track artist%])` | 左 |
 | LX 时长 | `$if(%lx_title_only%,,%length%)` | 右 |
 
 已有自定义格式时，非标题列可用 `$if(%lx_title_only%,,原格式)` 包裹；标题列用 `$if(%lx_title_only%,%title%,原格式)`。把“原格式”替换成现有表达式。
 
 `LX_TITLE_ONLY` 只标记 LX 榜单和翻页项。用空标签填充艺术家或音轨号，无法去掉显示表达式中的固定分隔符，还可能让音轨号显示为 `00`。
-
-“首选项 → 工具 → LX 在线音乐 → 搜索结果显示”会把在线歌曲的组合文本写入 `LX_SEARCH_DISPLAY`。选择“分列显示”时不写该标签，继续使用原来的四列格式。

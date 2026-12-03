@@ -6,7 +6,7 @@ namespace lxmusic {
 
 constexpr const char* kSchemePrefix = "lxmusic://item/";
 constexpr const char* kSchemeSuffix = ".lxmusic";
-constexpr const char* kVersion = "0.1.23";
+constexpr const char* kVersion = "0.1.24";
 
 enum PayloadField : size_t {
     pf_version = 0,
@@ -39,8 +39,6 @@ bool is_ranking_payload(const Payload& payload);
 bool has_collection_results(const std::vector<std::string>& items);
 std::string collection_result_label(const Payload& payload);
 bool payload_supports_quality(const Payload& payload, const std::string& quality);
-int search_result_display_mode();
-void set_search_result_display_mode(int mode);
 bool can_browse_track_artist(const Payload& payload);
 std::string track_artist_menu_label(const Payload& payload, bool albums);
 
