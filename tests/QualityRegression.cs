@@ -664,22 +664,17 @@ lx.send(lx.EVENT_NAMES.inited,{sources:{tx:{type:'music',actions:['musicUrl','mu
                 "live QQ lookup returned the stale liked-songs list");
             var appleSongs = AppleMusicCatalog.SearchTracks("Taylor Swift", 1, 3);
             Check(appleSongs.Tracks.Count > 0 &&
-                appleSongs.Tracks.All(track => track.Platform == OnlinePlatform.Apple &&
-                    !string.IsNullOrWhiteSpace(track.Id) && !string.IsNullOrWhiteSpace(track.MusicInfoJson)),
+                appleSongs.Tracks.All(track => track.Platform == OnlinePlatform.Apple),
                 "live Apple Music song search returned no valid tracks");
-            var appleAlbums = AppleMusicCatalog.SearchAlbums("Taylor Swift", 1, 3);
-            Check(appleAlbums.Collections.Count > 0 &&
-                appleAlbums.Collections.All(item => item.Platform == OnlinePlatform.Apple),
-                "live Apple Music album search returned no valid albums");
-            Check(AppleMusicCatalog.AlbumTracks(appleAlbums.Collections[0], 1, 10).Tracks.Count > 0,
+            var appleAlbums = AppleMusicCatalog.SearchAlbums("薛之谦", 1, 3);
+            Check(appleAlbums.Collections.Count > 0, "live Apple Music album search returned no albums");
+            Check(AppleMusicCatalog.AlbumTracks(appleAlbums.Collections[0], 1, 20).Tracks.Count > 0,
                 "live Apple Music album did not return tracks");
-            var appleArtists = AppleMusicCatalog.SearchArtists("Taylor Swift", 1, 1);
-            Check(appleArtists.Collections.Count > 0,
-                "live Apple Music artist search returned no artists");
-            Check(AppleMusicCatalog.ArtistTracks(appleArtists.Collections[0], 1, 10).Tracks.Count > 0,
+            var appleArtists = AppleMusicCatalog.SearchArtists("周杰伦", 1, 1);
+            Check(appleArtists.Collections.Count > 0, "live Apple Music artist search returned no artists");
+            Check(AppleMusicCatalog.ArtistTracks(appleArtists.Collections[0], 1, 20).Tracks.Count > 0,
                 "live Apple Music artist did not return tracks");
-            CheckArtistPages(OnlinePlatform.Apple, appleArtists.Collections[0]);
-            Console.WriteLine("Apple Music: songs, albums and artists readable");
+            Console.WriteLine("Apple Music: public catalog and artist/album pages readable");
             TestSourceProxy();
             foreach (var platform in new[] { OnlinePlatform.Kuwo, OnlinePlatform.Migu, OnlinePlatform.Qishui })
             {

@@ -251,6 +251,7 @@ void payload_to_info(const Payload& payload, file_info& info) {
     // playlist columns can suppress the entire expression, separators included.
     if (navigation || ranking) info.meta_set("LX_TITLE_ONLY", "1");
     else info.meta_remove_field("LX_TITLE_ONLY");
+    info.meta_remove_field("LX_SEARCH_DISPLAY");
     if (navigation || ranking) {
         for (const auto field : { "ARTIST", "ALBUM", "ALBUM ARTIST", "TRACKNUMBER" })
             info.meta_remove_field(field);
@@ -260,6 +261,24 @@ void payload_to_info(const Payload& payload, file_info& info) {
     if (!navigation && !ranking) {
         if (!payload.get(pf_artist).empty()) info.meta_set("ARTIST", payload.get(pf_artist).c_str());
         if (!payload.get(pf_album).empty()) info.meta_set("ALBUM", payload.get(pf_album).c_str());
+    }
+    if (payload.is_track()) {
+        const auto mode = search_result_display_mode();
+        std::string display;
+        if (mode == 0) {
+            display = payload.get(pf_title);
+            if (!payload.get(pf_artist).empty()) display += " — " + payload.get(pf_artist);
+            if (!payload.get(pf_album).empty()) display += " · " + payload.get(pf_album);
+        } else if (mode == 1) {
+            if (!payload.get(pf_artist).empty()) display = payload.get(pf_artist);
+            if (!payload.get(pf_album).empty())
+                display += (display.empty() ? "" : " · ") + payload.get(pf_album);
+            if (!display.empty()) display += " — ";
+            display += payload.get(pf_title);
+        } else if (mode == 2) {
+            display = payload.get(pf_title);
+        }
+        if (!display.empty()) info.meta_set("LX_SEARCH_DISPLAY", display.c_str());
     }
     info.meta_set("LX_SOURCE", payload.get(pf_platform_label).c_str());
     info.meta_set("LX_KIND", payload.get(pf_kind).c_str());

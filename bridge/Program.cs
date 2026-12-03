@@ -144,11 +144,8 @@ namespace LxMusic.Bridge.Online
                     Emit("SITE", source.Id, platform.Id, PayloadCodec.EncodeText(label),
                         OnlineCatalogBrowser.Capabilities(platform));
                 }
-                // Some IQON builds resolve Apple Music without advertising `am`
-                // in their LX metadata. Only expose it when this exact source
-                // carries the full-playback backend, so switching to an
-                // unrelated source removes Apple Music from the site dropdown.
-                if (AppleHlsPlayback.ShouldExposeSite(source, stored) && seen.Add(OnlinePlatform.Apple.Id))
+                if (AppleHlsPlayback.ShouldExposeSite(source, stored) &&
+                    seen.Add(OnlinePlatform.Apple.Id))
                 {
                     Emit("SITE", source.Id, OnlinePlatform.Apple.Id,
                         PayloadCodec.EncodeText(OnlinePlatform.Apple.Label),

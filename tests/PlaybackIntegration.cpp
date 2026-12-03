@@ -26,24 +26,37 @@ public:
                     while (std::getline(input, uri)) {
                         if (!uri.empty() && uri.back() == '\r') uri.pop_back();
                         if (uri.rfind("lxmusic://item/", 0) != 0) continue;
+                        ++count;
+                        int stage = 0;
+                        try {
                         input_decoder::ptr decoder;
+                        stage = 1;
                         input_entry::g_open_for_decoding(decoder, nullptr, uri.c_str(), fb2k::noAbort);
+                        stage = 2;
                         decoder->initialize(0, input_flag_simpledecode, fb2k::noAbort);
+                        stage = 3;
                         audio_chunk_impl chunk;
                         double seconds = 0;
                         while (seconds < 10 && decoder->run(chunk, fb2k::noAbort)) seconds += chunk.get_duration();
                         if (seconds < 10 || chunk.get_sample_rate() == 0 || chunk.get_channels() == 0)
                             throw std::runtime_error("No complete decoded audio interval");
+                        stage = 4;
                         if (!decoder->can_seek()) throw std::runtime_error("Stream cannot seek");
+                        stage = 5;
                         decoder->seek(120, fb2k::noAbort);
+                        stage = 6;
                         if (!decoder->run(chunk, fb2k::noAbort) || chunk.get_sample_count() == 0)
                             throw std::runtime_error("No decoded audio after seeking past 120 seconds");
                         file_info_impl info;
                         decoder->get_info(0, info, fb2k::noAbort);
                         const auto source = info.meta_get("LX_SOURCE", 0);
-                        output << "TRACK " << ++count << " source=" << (source ? source : "unknown")
+                        output << "TRACK " << count << " source=" << (source ? source : "unknown")
                             << " rate=" << chunk.get_sample_rate() << " channels=" << chunk.get_channels()
                             << " seconds=" << seconds << " seek120=OK\n" << std::flush;
+                        } catch (...) {
+                            output << "FAIL track=" << count << " stage=" << stage << "\n" << std::flush;
+                            throw;
+                        }
                     }
                     if (count != 4) throw std::runtime_error("Expected four platform tracks");
                     output << "PASS 4 packaged-component host decoder and seek checks\n" << std::flush;

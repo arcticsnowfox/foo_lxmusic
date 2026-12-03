@@ -6,6 +6,7 @@ New-Item -ItemType Directory -Path $testBuild -Force | Out-Null
 $header = [IO.File]::ReadAllText((Join-Path $project 'lx_common.h'))
 $header = $header.Substring($header.IndexOf('namespace lxmusic {'), $header.IndexOf('struct SourceSite') - $header.IndexOf('namespace lxmusic {'))
 $common = [IO.File]::ReadAllText((Join-Path $project 'lx_common.cpp'))
+$common = "int search_result_display_mode() { return 0; }`r`nvoid set_search_result_display_mode(int) { }`r`n" + $common
 $start = $common.IndexOf('const std::string& Payload::get(')
 $common = $common.Substring($start, $common.IndexOf('void payload_to_info(') - $start)
 $source = [IO.File]::ReadAllText((Join-Path $project 'search_state.cpp')).Replace('#include "stdafx.h"', '')

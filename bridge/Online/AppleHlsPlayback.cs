@@ -235,20 +235,12 @@ namespace LxMusic.Bridge.Online
 
         private static JObject RequestMedia(AppleBackendEndpoints endpoints, string adamId, string quality)
         {
-            var body = new JObject
-            {
-                ["source"] = "am",
-                ["musicId"] = adamId,
-                ["quality"] = quality
-            };
-            var response = PostJson(
-                endpoints.Origin + "/music/url",
-                new Dictionary<string, string> { ["X-Api-Key"] = endpoints.ApiKey },
-                body);
-            var code = response.Value<int?>("code") ?? 0;
-            if (code != 200)
-                throw new InvalidOperationException(response.Value<string>("message") ?? "Apple Music 后端请求失败");
-            return response;
+            return KunyinMediaBackend.RequestMedia(OnlinePlatform.Apple, adamId, string.Empty,
+                quality, new KunyinMediaBackend.Endpoints
+                {
+                    Origin = endpoints.Origin,
+                    Key = endpoints.ApiKey
+                });
         }
 
         private static string Prepare(
