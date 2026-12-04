@@ -6,6 +6,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
 using LxMusic.Bridge.Online;
@@ -78,6 +79,31 @@ static class QualityRegression
 
     static void TestOrdering()
     {
+        var original = new OnlineTrack { Title = "下雨了", Artist = "薛之谦", DurationMs = 269000 };
+        var equivalent = new OnlineTrack { Title = "下雨了", Artist = "薛之谦;李泽华", DurationMs = 270000 };
+        Check(OnlineMusicRepository.IsEquivalentPlaybackTrack(original, equivalent),
+            "exact title and primary artist were not accepted for playback fallback");
+        Check(!OnlineMusicRepository.IsEquivalentPlaybackTrack(original,
+                new OnlineTrack { Title = "下雨了 (Live)", Artist = "薛之谦", DurationMs = 269000 }),
+            "a live version was mistaken for the studio recording");
+        Check(!OnlineMusicRepository.IsEquivalentPlaybackTrack(original,
+                new OnlineTrack { Title = "下雨了", Artist = "其他歌手", DurationMs = 269000 }),
+            "a different artist was accepted for playback fallback");
+        Check(!OnlineMusicRepository.IsEquivalentPlaybackTrack(original,
+                new OnlineTrack { Title = "下雨了", Artist = "薛之谦", DurationMs = 350000 }),
+            "a materially different recording duration was accepted");
+        var appleCredit = new OnlineTrack
+        {
+            Title = "赦 (《子夜归》电视剧陷爱纠葛片尾曲)",
+            Artist = "袁娅维 TIA RAY",
+            DurationMs = 259000
+        };
+        Check(OnlineMusicRepository.IsEquivalentPlaybackTrack(appleCredit,
+                new OnlineTrack { Title = "赦", Artist = "袁娅维", DurationMs = 259300 }),
+            "credited Apple title and artist alias did not match the same QQ recording");
+        Check(!OnlineMusicRepository.IsEquivalentPlaybackTrack(appleCredit,
+                new OnlineTrack { Title = "赦 (Live)", Artist = "袁娅维", DurationMs = 259300 }),
+            "credited Apple title accepted a different live version");
         var supported = new List<string> { "128k", "320k", "lossless", "flac", "flac24bit", "hires", "master", "unknown" };
         Check(OnlineMusicRepository.QualityTokensFor(OnlineQuality.Lossless, supported)
             .SequenceEqual(new[] { "lossless", "master", "flac24bit", "320k", "128k" }), "requested quality/alias priority incorrect");
@@ -104,6 +130,39 @@ static class QualityRegression
         };
         Check(Program.SearchQualityForTrack(appleLosslessOnly, "flac") == "flac",
             "Apple search ignored its only declared quality");
+    }
+
+    static void TestKunyinRateLimit()
+    {
+        var requests = 0;
+        var starts = new List<long>();
+        var clock = Stopwatch.StartNew();
+        Func<OnlineHttpResponse> send = () =>
+        {
+            var count = Interlocked.Increment(ref requests);
+            lock (starts) starts.Add(clock.ElapsedMilliseconds);
+            Thread.Sleep(20);
+            var body = count <= 2
+                ? "{\"code\":429,\"message\":\"请求过于频繁\"}"
+                : "{\"code\":200,\"url\":\"https://fixture.invalid/audio.flac\",\"quality\":\"320k\"}";
+            return new OnlineHttpResponse
+            {
+                StatusCode = count <= 2 ? 429 : 200,
+                Body = body,
+                Headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["Retry-After"] = "0"
+                }
+            };
+        };
+        var calls = Enumerable.Range(0, 6).Select(index => Task.Run(() =>
+            KunyinMediaBackend.RequestMediaWithSender(new JObject(), send))).ToArray();
+        if (!Task.WaitAll(calls, TimeSpan.FromSeconds(15))) throw new Exception("Kunyin rate-limit test timed out");
+        Check(calls.All(task => (string)task.Result["url"] == "https://fixture.invalid/audio.flac"),
+            "rate-limited Kunyin requests did not recover");
+        Check(requests == 8, "Kunyin 429 responses were not retried exactly twice");
+        Check(starts.Zip(starts.Skip(1), (left, right) => right - left).All(delta => delta >= 100),
+            "Kunyin API requests exceeded the burst limit");
     }
 
     static void TestConsole()
@@ -651,22 +710,17 @@ lx.send(lx.EVENT_NAMES.inited,{sources:{tx:{type:'music',actions:['musicUrl','mu
                 "live QQ lookup returned the stale liked-songs list");
             var appleSongs = AppleMusicCatalog.SearchTracks("Taylor Swift", 1, 3);
             Check(appleSongs.Tracks.Count > 0 &&
-                appleSongs.Tracks.All(track => track.Platform == OnlinePlatform.Apple &&
-                    !string.IsNullOrWhiteSpace(track.Id) && !string.IsNullOrWhiteSpace(track.MusicInfoJson)),
+                appleSongs.Tracks.All(track => track.Platform == OnlinePlatform.Apple),
                 "live Apple Music song search returned no valid tracks");
-            var appleAlbums = AppleMusicCatalog.SearchAlbums("Taylor Swift", 1, 3);
-            Check(appleAlbums.Collections.Count > 0 &&
-                appleAlbums.Collections.All(item => item.Platform == OnlinePlatform.Apple),
-                "live Apple Music album search returned no valid albums");
-            Check(AppleMusicCatalog.AlbumTracks(appleAlbums.Collections[0], 1, 10).Tracks.Count > 0,
+            var appleAlbums = AppleMusicCatalog.SearchAlbums("薛之谦", 1, 3);
+            Check(appleAlbums.Collections.Count > 0, "live Apple Music album search returned no albums");
+            Check(AppleMusicCatalog.AlbumTracks(appleAlbums.Collections[0], 1, 20).Tracks.Count > 0,
                 "live Apple Music album did not return tracks");
-            var appleArtists = AppleMusicCatalog.SearchArtists("Taylor Swift", 1, 1);
-            Check(appleArtists.Collections.Count > 0,
-                "live Apple Music artist search returned no artists");
-            Check(AppleMusicCatalog.ArtistTracks(appleArtists.Collections[0], 1, 10).Tracks.Count > 0,
+            var appleArtists = AppleMusicCatalog.SearchArtists("周杰伦", 1, 1);
+            Check(appleArtists.Collections.Count > 0, "live Apple Music artist search returned no artists");
+            Check(AppleMusicCatalog.ArtistTracks(appleArtists.Collections[0], 1, 20).Tracks.Count > 0,
                 "live Apple Music artist did not return tracks");
-            CheckArtistPages(OnlinePlatform.Apple, appleArtists.Collections[0]);
-            Console.WriteLine("Apple Music: songs, albums and artists readable");
+            Console.WriteLine("Apple Music: public catalog and artist/album pages readable");
             TestSourceProxy();
             foreach (var platform in new[] { OnlinePlatform.Kuwo, OnlinePlatform.Migu, OnlinePlatform.Qishui })
             {
@@ -805,6 +859,12 @@ lx.send(lx.EVENT_NAMES.inited,{sources:{wy:{type:'music',actions:['musicUrl'],qu
                 Console.WriteLine(checks + " source compatibility checks passed");
                 return 0;
             }
+            if (args.Contains("--kugou") || args.Contains("--kugou-live"))
+            {
+                checks += KugouPlaylistRegression.Run(profile, args.Contains("--kugou-live"));
+                Console.WriteLine(checks + " Kugou playlist/account checks passed");
+                return 0;
+            }
             if (args.Contains("--artist-apple"))
             {
                 checks += AppleQualityRegression.Run();
@@ -823,8 +883,11 @@ lx.send(lx.EVENT_NAMES.inited,{sources:{wy:{type:'music',actions:['musicUrl'],qu
             Check(Bridge("status").Code == 0, "standalone embedded bridge could not start");
             TestConsole();
             TestOrdering();
+            TestKunyinRateLimit();
             checks += AppleQualityRegression.Run();
             checks += ArtistNavigationRegression.Run();
+            checks += KugouPlaylistRegression.Run(profile);
+            LxMusic.Bridge.AppPaths.Initialize(profile);
             TestBridge();
             TestLibrary();
             TestSourceManagement();

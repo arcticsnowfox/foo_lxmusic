@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -404,26 +405,44 @@ namespace LxMusic.Bridge.Online
         }
 
         public ResolvedOnlineMedia Resolve(OnlineTrack track, OnlineQuality requested,
-            IEnumerable<string> excluded = null, Action<string> onAttempt = null)
+            IEnumerable<string> excluded = null, Action<string> onAttempt = null,
+            bool allowEquivalentPlaybackFallback = false)
         {
             var state = Sources.State;
             if (ReferenceEquals(track.Platform, OnlinePlatform.Apple))
             {
                 var appleSource = Sources.Current;
                 if (state.Imported && AppleHlsPlayback.CanResolve(appleSource))
-                    return AppleHlsPlayback.Resolve(this, track, requested, excluded, appleSource, onAttempt);
+                {
+                    try
+                    {
+                        return AppleHlsPlayback.Resolve(this, track, requested, excluded, appleSource, onAttempt);
+                    }
+                    catch (Exception appleError)
+                    {
+                        if (!allowEquivalentPlaybackFallback) throw;
+                        try { return ResolveEquivalentTrack(track, requested, onAttempt); }
+                        catch { throw new InvalidOperationException(SourceError(appleError), appleError); }
+                    }
+                }
                 throw new InvalidOperationException("当前音源不支持 Apple Music 完整播放，请切换到 IQON 音源");
             }
             var tokens = RemainingQualityTokens(track, requested, excluded);
             if (tokens.Count == 0) throw new InvalidOperationException("当前歌曲的可用音质均已尝试");
             var sourceId = Sources.State.Descriptor.MatchSourceId(track.Platform);
             var runtime = EnsureRuntime();
+            var kunyin = KunyinMediaBackend.CanResolve(state, Sources.Current) &&
+                KunyinMediaBackend.Handles(track)
+                ? KunyinMediaBackend.EndpointsFor(Sources.Current) : null;
             Exception lastError = null;
             foreach (var token in tokens)
             {
                 try
                 {
                     onAttempt?.Invoke((OnlineQuality.FromId(token) ?? requested).Id);
+                    if (kunyin != null)
+                        return KunyinMediaBackend.Resolve(track,
+                            OnlineQuality.FromId(token) ?? requested, kunyin);
                     var info = new JObject { ["type"] = token, ["musicInfo"] = SafeParse(track.MusicInfoJson) };
                     var raw = runtime.InvokeAsync("musicUrl", sourceId, info.ToString(Formatting.None), TimeSpan.FromSeconds(60))
                         .GetAwaiter().GetResult();
@@ -444,7 +463,99 @@ namespace LxMusic.Bridge.Online
                 }
             }
 
-            throw new InvalidOperationException(SourceError(lastError ?? new InvalidOperationException("未知错误")), lastError);
+            lastError = lastError ?? new InvalidOperationException("未知错误");
+            if (allowEquivalentPlaybackFallback && CanTryAnotherQuality(lastError))
+            {
+                try { return ResolveEquivalentTrack(track, requested, onAttempt); }
+                catch { }
+            }
+            throw new InvalidOperationException(SourceError(lastError), lastError);
+        }
+
+        private ResolvedOnlineMedia ResolveEquivalentTrack(OnlineTrack source, OnlineQuality requested,
+            Action<string> onAttempt)
+        {
+            if (string.IsNullOrWhiteSpace(source?.Title) || string.IsNullOrWhiteSpace(source.Artist))
+                throw new InvalidOperationException("当前歌曲缺少同名同歌手回退信息");
+
+            var state = Sources.State;
+            var order = new[] { OnlinePlatform.Kugou, OnlinePlatform.Netease, OnlinePlatform.Kuwo,
+                OnlinePlatform.Qq };
+            var query = EquivalentTitle(source.Title).Trim() + " " + (source.Artist ?? string.Empty).Trim();
+            foreach (var platform in order.Where(item =>
+                !ReferenceEquals(item, source.Platform) && state.Descriptor.Supports(item)))
+            {
+                OnlineSearchPage page;
+                try { page = Search(platform, query, 1, 30); }
+                catch { continue; }
+
+                foreach (var candidate in page.Tracks.Where(item => IsEquivalentPlaybackTrack(source, item)))
+                {
+                    try
+                    {
+                        // The recursive call intentionally disables another
+                        // equivalent-platform search so failures stay bounded.
+                        return Resolve(candidate, requested, null, onAttempt, false);
+                    }
+                    catch { }
+                }
+            }
+            throw new InvalidOperationException("原平台没有可用地址，且没有找到可播放的同名同歌手版本");
+        }
+
+        internal static bool IsEquivalentPlaybackTrack(OnlineTrack source, OnlineTrack candidate)
+        {
+            if (source == null || candidate == null ||
+                !SameEquivalentTitle(source.Title, candidate.Title))
+                return false;
+            var sourceArtists = ArtistTokens(source.Artist);
+            var candidateArtists = ArtistTokens(candidate.Artist);
+            if (!sourceArtists.Overlaps(candidateArtists)) return false;
+            return source.DurationMs <= 0 || candidate.DurationMs <= 0 ||
+                Math.Abs(source.DurationMs - candidate.DurationMs) <= 15000;
+        }
+
+        private static bool SameEquivalentTitle(string source, string candidate)
+        {
+            var sourceTitle = NormalizeTrackText(source);
+            var candidateTitle = NormalizeTrackText(candidate);
+            if (sourceTitle.Length > 0 && sourceTitle == candidateTitle) return true;
+            var baseTitle = NormalizeTrackText(EquivalentTitle(source));
+            return baseTitle.Length > 0 &&
+                (baseTitle == candidateTitle || baseTitle == NormalizeTrackText(EquivalentTitle(candidate)));
+        }
+
+        private static HashSet<string> ArtistTokens(string value)
+        {
+            var split = new Regex(@"[、,，/;&；]|\s+|\bfeat\.?\b|\bfeaturing\b|\s+with\s+",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            var result = split.Split(TextUtil.HtmlDecode(value ?? string.Empty))
+                .Select(NormalizeTrackText).Where(item => item.Length > 0)
+                .ToHashSet(StringComparer.Ordinal);
+            var compact = NormalizeTrackText(value);
+            if (compact == "袁娅维tiaray" || compact == "tiaray袁娅维") result.Add("袁娅维");
+            return result;
+        }
+
+        private static string EquivalentTitle(string value)
+        {
+            var title = Regex.Replace(value ?? string.Empty, @"\s*[-－—]\s*《.*$", string.Empty).Trim();
+            title = Regex.Replace(title,
+                @"\s*[（(][^()（）]*(?:片尾曲|主题曲|插曲|电视剧|电影|影视|动画|原声|OST).*?[)）]\s*$",
+                string.Empty, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant).Trim();
+            return title.Length > 0 ? title : (value ?? string.Empty).Trim();
+        }
+
+        private static string NormalizeTrackText(string value)
+        {
+            var normalized = (TextUtil.HtmlDecode(value) ?? string.Empty)
+                .Normalize(NormalizationForm.FormKC).ToLowerInvariant();
+            var builder = new StringBuilder(normalized.Length);
+            foreach (var ch in normalized)
+            {
+                if (char.IsLetterOrDigit(ch)) builder.Append(ch);
+            }
+            return builder.ToString();
         }
 
         public static List<string> QualityTokensFor(OnlineQuality quality, List<string> supported,

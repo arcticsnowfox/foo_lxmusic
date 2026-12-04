@@ -98,6 +98,8 @@ private:
                 check(render(info, formats[i].c_str()) == render(info, baseline[i]),
                     "Normal row formatting changed");
         }
+        payload.fields[pf_kind] = "track";
+        payload.fields[pf_title] = "测试名称";
         file_info_impl local;
         local.meta_set("TITLE", "本地歌曲 ?"); local.meta_set("ARTIST", "本地艺术家");
         local.meta_set("ALBUM ARTIST", "专辑艺术家"); local.meta_set("ALBUM", "本地专辑");

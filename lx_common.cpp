@@ -77,10 +77,11 @@ bool is_ranking_payload(const Payload& payload) {
 
 std::string collection_result_label(const Payload& payload) {
     auto label = payload.get(pf_title);
+    const auto& artist = payload.get(pf_artist);
     if ((payload.get(pf_kind) == "album" ||
         (payload.get(pf_kind) == "playlist" && !is_ranking_payload(payload))) &&
-        !payload.get(pf_artist).empty())
-        label += " — " + payload.get(pf_artist);
+        !artist.empty())
+        label += " — " + artist;
     return label;
 }
 
@@ -252,6 +253,7 @@ void payload_to_info(const Payload& payload, file_info& info) {
     // playlist columns can suppress the entire expression, separators included.
     if (navigation || ranking) info.meta_set("LX_TITLE_ONLY", "1");
     else info.meta_remove_field("LX_TITLE_ONLY");
+    info.meta_remove_field("LX_SEARCH_DISPLAY");
     if (navigation || ranking) {
         for (const auto field : { "ARTIST", "ALBUM", "ALBUM ARTIST", "TRACKNUMBER" })
             info.meta_remove_field(field);

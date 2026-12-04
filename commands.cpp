@@ -839,6 +839,29 @@ void command_qq_playlists() {
         }, true);
 }
 
+void command_kugou_playlists() {
+    std::string input;
+    const auto action = show_kugou_playlists_dialog(input);
+    std::vector<std::string> args;
+    switch (action) {
+    case IDOK: args = { "playlist-lookup", base64url_encode_text(input), "kugou" }; break;
+    case IDC_LX_KUGOU_ACCOUNT: args = { "kugou-account-playlists" }; break;
+    case IDC_LX_KUGOU_LOGIN:
+        args = { "kugou-login", std::to_string(reinterpret_cast<uintptr_t>(core_api::get_main_window())) }; break;
+    case IDC_LX_KUGOU_LOGOUT: args = { "kugou-logout" }; break;
+    default: return;
+    }
+    run_task("获取酷狗歌单",
+        [args](async_state& state, threaded_process_status&, abort_callback& abort) {
+            state.result = run_bridge(args, abort);
+        },
+        [](async_state& state) {
+            auto items = bridge_items(state.result);
+            if (items.empty()) { show_status(bridge_message(state.result)); return; }
+            show_collection_browser(items, "酷狗音乐歌单");
+        }, true);
+}
+
 void command_search_page(t_size playlist, t_size item) {
     try {
         auto playlists = playlist_manager::get();
@@ -1544,22 +1567,23 @@ static const GUID guid_page_last = { 0x85d64b4c, 0xc949, 0x409d,{ 0xa6, 0x8a, 0x
 static const GUID guid_page_jump = { 0x85d64b4d, 0xc949, 0x409d,{ 0xa6, 0x8a, 0x5e, 0x31, 0xc5, 0x94, 0xef, 0x17 } };
 static const GUID guid_release_page = { 0x85d64b4e, 0xc949, 0x409d,{ 0xa6, 0x8a, 0x5e, 0x31, 0xc5, 0x94, 0xef, 0x17 } };
 static const GUID guid_qq_playlists = { 0x85d64b4f, 0xc949, 0x409d,{ 0xa6, 0x8a, 0x5e, 0x31, 0xc5, 0x94, 0xef, 0x17 } };
+static const GUID guid_kugou_playlists = { 0x85d64b50, 0xc949, 0x409d,{ 0xa6, 0x8a, 0x5e, 0x31, 0xc5, 0x94, 0xef, 0x17 } };
 
 static mainmenu_group_popup_factory g_main_group(guid_main_group, mainmenu_groups::file,
     mainmenu_commands::sort_priority_dontcare, "LX 在线音乐");
 
 class main_commands : public mainmenu_commands {
 public:
-    enum { search, browse, qq_playlists, page_previous, page_next, page_last, page_jump, manage, update, release_page, lyrics, back, settings, count };
+    enum { search, browse, qq_playlists, kugou_playlists, page_previous, page_next, page_last, page_jump, manage, update, release_page, lyrics, back, settings, count };
     t_uint32 get_command_count() override { return count; }
     GUID get_command(t_uint32 index) override {
-        static const GUID values[] = { guid_search, guid_browse, guid_qq_playlists, guid_page_previous, guid_page_next,
+        static const GUID values[] = { guid_search, guid_browse, guid_qq_playlists, guid_kugou_playlists, guid_page_previous, guid_page_next,
             guid_page_last, guid_page_jump, guid_manage, guid_update, guid_release_page,
             guid_lyrics_main, guid_back, guid_settings };
         return index < count ? values[index] : pfc::guid_null;
     }
     void get_name(t_uint32 index, pfc::string_base& out) override {
-        static const char* values[] = { "搜索在线音乐…", "随便看看…", "获取 QQ 号歌单…", "上一页", "下一页",
+        static const char* values[] = { "搜索在线音乐…", "随便看看…", "获取 QQ 号歌单…", "酷狗歌单…", "上一页", "下一页",
             "跳到尾页", "页数跳转…", "管理音源…", "检查更新", "发布页",
             "获取所选歌曲歌词", "返回上一层", "设置…" };
         if (index < count) out = values[index];
@@ -1567,6 +1591,7 @@ public:
     bool get_description(t_uint32 index, pfc::string_base& out) override {
         if (index == browse) out = "选择音源和站点后浏览榜单或公开推荐，并直接显示在新的播放列表中。";
         else if (index == qq_playlists) out = "输入 QQ 号或公开歌单链接，浏览该账号的公开自建歌单和“我喜欢”。";
+        else if (index == kugou_playlists) out = "输入酷狗号免登录读取公开歌单，或导入分享链接、扫码登录读取账号歌单和“我喜欢”。";
         else if (index == page_previous) out = "切换到当前 LX 搜索结果的上一页。可在快捷键设置中绑定按键。";
         else if (index == page_next) out = "切换到当前 LX 搜索结果的下一页。可在快捷键设置中绑定按键。";
         else if (index == page_last) out = "切换到当前 LX 搜索结果能够访问的尾页。可在快捷键设置中绑定按键。";
@@ -1588,6 +1613,7 @@ public:
         case search: command_search(); break;
         case browse: command_browse(); break;
         case qq_playlists: command_qq_playlists(); break;
+        case kugou_playlists: command_kugou_playlists(); break;
         case page_previous: command_page_previous(); break;
         case page_next: command_page_next(); break;
         case page_last: command_page_last(); break;

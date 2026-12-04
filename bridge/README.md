@@ -14,6 +14,8 @@ dotnet build ./foo_lx_bridge.csproj -c Release -p:RestoreLockedMode=true
 
 Runtime user data is stored under the profile directory passed by the native component. Source scripts and account data are user-specific runtime files and are not part of this repository.
 
+Kugou numeric-account lookup uses the public `/cloudlist.service/v1/get_other_offset_list` endpoint, with `t_userid` as the target and no logged-in user or token. Pagination follows `next_offset` and `has_more`; private/deleted lists and album collections are excluded. Collected playlists use the creator's `list_create_gid`. The endpoint and fields were checked against `kugou_sdk::user::UserApi::playlists_of_raw` and live anonymous requests. The public song API may omit shielded tracks, so the readable song count can be lower than the playlist's advertised count.
+
 ## Catalog endpoints and LX Music
 
 Imported LX sources only resolve playback URLs (`musicUrl`). Search, albums, artists, playlists and charts call the platforms directly, as LX Music itself does. When a platform changes an endpoint, compare with the matching module in LX Music Mobile (`src/utils/musicSdk/<platform>/`, last compared with v1.9.2) and run the live checks:
@@ -49,3 +51,5 @@ dotnet run --project ../tests/QualityRegression.csproj -c Release -- --live
 | | Kuwo / Migu | `kbangserver.kuwo.cn/ksong.s`, `app.c.nf.migu.cn` `querycontentbyId.do` | same |
 
 Apple Music full playback is available for IQON sources that expose the compatible `API_URL` and `API_KEY` backend. The bridge resolves the full HLS track, decrypts FairPlay AAC/ALAC samples through the embedded Temari library, rebuilds a playable M4A under `apple-audio/`, and hides Apple Music when another source is selected. Playback and download both use that validated local cache.
+
+Kugou QR login uses the provider's `/v2/qrcode` (including its PNG image) and `/v2/get_userinfo_qrcode` endpoints. Authenticated playlists use the cloud-list `/v7/get_all_list` and `/v4/get_list_all_file_v3` endpoints; request fields follow the `login_qr_key`, `login_qr_check`, `user_playlist` and `playlist_track_all_new` modules in https://github.com/MakcRe/KuGouMusicApi. The bridge keeps tokens in the existing account store, encrypted with Windows DPAPI, and never includes them in playlist payloads. Public share imports continue to work without an account. `kugou-login` owns its QR dialog through the supplied foobar2000 HWND; cancellation leaves existing credentials intact.

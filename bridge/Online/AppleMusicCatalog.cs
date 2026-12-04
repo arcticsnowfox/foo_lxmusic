@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -16,69 +18,79 @@ namespace LxMusic.Bridge.Online
     /// </summary>
     public static class AppleMusicCatalog
     {
+        private const string MusicOrigin = "https://music.apple.com";
+        private const string CatalogOrigin = "https://amp-api.music.apple.com";
         private const string ApiOrigin = "https://c.wwwweb.top";
+        private const string Storefront = "cn";
+        private const string Language = "zh-Hans-CN";
+        private static readonly object TokenSync = new object();
+        private static string _catalogToken;
+        private static DateTime _catalogTokenExpiresUtc;
 
         public static OnlineSearchPage SearchTracks(string query, int page, int limit)
         {
-            var root = Search(query, "song", page, limit);
-            return Page(root, page, limit,
-                Rows(root).Select(ParseTrack).Where(item => item != null).ToList());
+            var resources = SearchResources("songs", query, page, limit);
+            return new OnlineSearchPage
+            {
+                Tracks = resources.Resources.Select(item => ParseTrack(NormalizeTrack(item)))
+                    .Where(item => item != null).ToList()
+            }.WithPagination(page, limit, null, resources.Resources.Count, resources.HasNext);
         }
 
         public static OnlineCollectionPage SearchAlbums(string query, int page, int limit)
         {
-            var root = Search(query, "album", page, limit);
-            return CollectionPage(root, page, limit,
-                Rows(root).Select(ParseAlbum).Where(item => item != null).ToList());
+            var resources = SearchResources("albums", query, page, limit);
+            return new OnlineCollectionPage
+            {
+                Collections = resources.Resources.Select(item => ParseAlbum(NormalizeAlbum(item)))
+                    .Where(item => item != null).ToList()
+            }.WithPagination(page, limit, null, resources.Resources.Count, resources.HasNext);
         }
 
         public static OnlineCollectionPage SearchArtists(string query, int page, int limit)
         {
-            var root = Search(query, "artist", page, limit);
-            return CollectionPage(root, page, limit,
-                Rows(root).Select(ParseArtist).Where(item => item != null).ToList());
+            var resources = SearchResources("artists", query, page, limit);
+            return new OnlineCollectionPage
+            {
+                Collections = resources.Resources.Select(item => ParseArtist(NormalizeArtist(item)))
+                    .Where(item => item != null).ToList()
+            }.WithPagination(page, limit, null, resources.Resources.Count, resources.HasNext);
         }
 
         public static OnlineSearchPage AlbumTracks(OnlineCollection album, int page, int limit)
         {
             if (album == null || string.IsNullOrWhiteSpace(album.Id))
                 throw new InvalidOperationException("Apple Music 专辑标识无效");
-            var root = Post("/music/album", new JObject
+            var resources = ListResources("/albums/" + Uri.EscapeDataString(album.Id) + "/tracks",
+                page, limit);
+            return new OnlineSearchPage
             {
-                ["source"] = "am",
-                ["musicId"] = album.Id,
-                ["page"] = Math.Max(1, page),
-                ["limit"] = Math.Max(1, Math.Min(100, limit))
-            });
-            return Page(root, page, limit,
-                Rows(root).Select(ParseTrack).Where(item => item != null).ToList());
+                Tracks = resources.Resources.Select(item => ParseTrack(NormalizeTrack(item)))
+                    .Where(item => item != null).ToList()
+            }.WithPagination(page, limit, null, resources.Resources.Count, resources.HasNext);
         }
 
         public static OnlineSearchPage ArtistTracks(OnlineCollection artist, int page, int limit)
         {
             if (artist == null || string.IsNullOrWhiteSpace(artist.Id))
                 throw new InvalidOperationException("Apple Music 歌手标识无效");
-            var root = Post("/music/artist", new JObject
+            var resources = ListResources("/artists/" + Uri.EscapeDataString(artist.Id) + "/songs",
+                page, limit);
+            return new OnlineSearchPage
             {
-                ["source"] = "am",
-                ["musicId"] = artist.Id,
-                ["view"] = "songs",
-                ["page"] = Math.Max(1, page),
-                ["limit"] = Math.Max(1, Math.Min(100, limit))
-            });
-            return Page(root, page, limit,
-                Rows(root).Select(ParseTrack).Where(item => item != null).ToList());
+                Tracks = resources.Resources.Select(item => ParseTrack(NormalizeTrack(item)))
+                    .Where(item => item != null).ToList()
+            }.WithPagination(page, limit, null, resources.Resources.Count, resources.HasNext);
         }
 
         public static string Lyric(string id)
         {
             if (string.IsNullOrWhiteSpace(id)) return null;
-            var data = Post("/music/lyric", new JObject
-            {
-                ["source"] = "am",
-                ["musicId"] = id
-            })["data"] as JObject;
-            var text = data?.Value<string>("lyric");
+            var root = CatalogGet("/songs/" + Uri.EscapeDataString(id),
+                new Dictionary<string, object> { ["include"] = "lyrics" });
+            var song = (root["data"] as JArray)?.OfType<JObject>().FirstOrDefault();
+            var lyrics = song?.SelectToken("relationships.lyrics.data[0].attributes.ttml");
+            var text = lyrics?.ToString();
             if (string.IsNullOrWhiteSpace(text)) return null;
             // TTML from Apple is useful to the mobile client but not to the
             // current foobar lyric dialog. Only return timed LRC here.
@@ -89,13 +101,227 @@ namespace LxMusic.Bridge.Online
         {
             if (artist == null || string.IsNullOrWhiteSpace(artist.Id))
                 throw new InvalidOperationException("Apple Music 歌手标识无效");
-            var root = Post("/music/artist", new JObject
+            var resources = ListResources("/artists/" + Uri.EscapeDataString(artist.Id) + "/albums",
+                page, limit);
+            return new OnlineCollectionPage
             {
-                ["source"] = "am", ["musicId"] = artist.Id, ["view"] = "albums",
-                ["page"] = Math.Max(1, page), ["limit"] = Math.Max(1, Math.Min(100, limit))
-            });
-            return CollectionPage(root, page, limit,
-                Rows(root).Select(ParseAlbum).Where(item => item != null).ToList());
+                Collections = resources.Resources.Select(item => ParseAlbum(NormalizeAlbum(item)))
+                    .Where(item => item != null).ToList()
+            }.WithPagination(page, limit, null, resources.Resources.Count, resources.HasNext);
+        }
+
+        private sealed class ResourcePage
+        {
+            internal List<JObject> Resources = new List<JObject>();
+            internal bool HasNext;
+        }
+
+        private static ResourcePage SearchResources(string type, string query, int page, int limit)
+        {
+            var clean = (query ?? string.Empty).Trim();
+            if (clean.Length == 0) throw new InvalidOperationException("请输入搜索内容");
+            var wanted = Math.Max(1, Math.Min(100, limit));
+            var offset = Math.Max(0, (Math.Max(1, page) - 1) * wanted);
+            var result = new ResourcePage();
+            while (result.Resources.Count < wanted)
+            {
+                var take = Math.Min(20, wanted - result.Resources.Count);
+                var root = CatalogGet("/search", new Dictionary<string, object>
+                {
+                    ["types"] = type, ["term"] = clean, ["offset"] = offset, ["limit"] = take
+                });
+                var group = root.SelectToken("results." + type) as JObject;
+                var rows = (group?["data"] as JArray ?? new JArray()).OfType<JObject>().ToList();
+                result.Resources.AddRange(rows);
+                result.HasNext = !string.IsNullOrWhiteSpace(group?.Value<string>("next"));
+                offset += rows.Count;
+                if (!result.HasNext || rows.Count == 0) break;
+            }
+            return result;
+        }
+
+        private static ResourcePage ListResources(string path, int page, int limit)
+        {
+            var wanted = Math.Max(1, Math.Min(100, limit));
+            var offset = Math.Max(0, (Math.Max(1, page) - 1) * wanted);
+            var result = new ResourcePage();
+            while (result.Resources.Count < wanted)
+            {
+                var take = Math.Min(20, wanted - result.Resources.Count);
+                var root = CatalogGet(path, new Dictionary<string, object>
+                {
+                    ["offset"] = offset, ["limit"] = take
+                });
+                var rows = (root["data"] as JArray ?? new JArray()).OfType<JObject>().ToList();
+                result.Resources.AddRange(rows);
+                result.HasNext = !string.IsNullOrWhiteSpace(root.Value<string>("next"));
+                offset += rows.Count;
+                if (!result.HasNext || rows.Count == 0) break;
+            }
+            return result;
+        }
+
+        private static JObject CatalogGet(string path, Dictionary<string, object> query)
+        {
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                var parameters = new Dictionary<string, object>(query ?? new Dictionary<string, object>())
+                {
+                    ["l"] = Language
+                };
+                var url = CatalogOrigin + "/v1/catalog/" + Storefront + path + "?" +
+                    OnlineHttp.Query(string.Empty, parameters).TrimStart('?');
+                var response = OnlineHttp.Execute(url, headers: new Dictionary<string, string>
+                {
+                    ["Authorization"] = "Bearer " + GetCatalogToken(),
+                    ["Origin"] = MusicOrigin,
+                    ["Referer"] = MusicOrigin + "/",
+                    ["User-Agent"] = OnlineHttp.BrowserUserAgent
+                }, timeoutMs: 30000, maxBytes: 8 * 1024 * 1024, useSystemProxy: true);
+                if (response.StatusCode == 401 || response.StatusCode == 403)
+                {
+                    lock (TokenSync)
+                    {
+                        _catalogToken = null;
+                        _catalogTokenExpiresUtc = DateTime.MinValue;
+                    }
+                    if (attempt == 0) continue;
+                }
+                if (!response.Ok) throw new InvalidOperationException("Apple Music 目录返回 HTTP " + response.StatusCode);
+                try { return JObject.Parse(response.Body.TrimStart('\uFEFF')); }
+                catch (Exception ex) { throw new InvalidOperationException("Apple Music 目录响应无效", ex); }
+            }
+            throw new InvalidOperationException("Apple Music 目录鉴权失败");
+        }
+
+        private static string GetCatalogToken()
+        {
+            lock (TokenSync)
+            {
+                if (!string.IsNullOrWhiteSpace(_catalogToken) &&
+                    _catalogTokenExpiresUtc > DateTime.UtcNow) return _catalogToken;
+                var page = OnlineHttp.Execute(MusicOrigin + "/" + Storefront + "/new", headers:
+                    new Dictionary<string, string> { ["User-Agent"] = OnlineHttp.BrowserUserAgent },
+                    timeoutMs: 30000, maxBytes: 8 * 1024 * 1024, useSystemProxy: true);
+                if (!page.Ok) throw new InvalidOperationException("无法读取 Apple Music 网页");
+                var script = Regex.Match(page.Body,
+                    @"<script[^>]+src=""([^""]*/assets/index[^""]+\.js)""",
+                    RegexOptions.CultureInvariant | RegexOptions.IgnoreCase).Groups[1].Value;
+                if (script.Length == 0) throw new InvalidOperationException("Apple Music 网页资源地址缺失");
+                var resource = OnlineHttp.Execute(new Uri(new Uri(MusicOrigin), script).AbsoluteUri,
+                    headers: new Dictionary<string, string> { ["User-Agent"] = OnlineHttp.BrowserUserAgent },
+                    timeoutMs: 45000, maxBytes: 8 * 1024 * 1024, useSystemProxy: true);
+                if (!resource.Ok) throw new InvalidOperationException("无法读取 Apple Music 目录资源");
+                var token = Regex.Match(resource.Body,
+                    "\\$a=\\\"(eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+)\\\"",
+                    RegexOptions.CultureInvariant).Groups[1].Value;
+                if (token.Length == 0)
+                {
+                    foreach (Match match in Regex.Matches(resource.Body,
+                        "eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+"))
+                    {
+                        try
+                        {
+                            var payload = DecodeBase64Url(match.Value.Split('.')[1]);
+                            if (payload.IndexOf("\"iss\":\"AMpWebPlay\"", StringComparison.Ordinal) >= 0)
+                            {
+                                token = match.Value;
+                                break;
+                            }
+                        }
+                        catch { }
+                    }
+                }
+                if (token.Length == 0) throw new InvalidOperationException("Apple Music 目录令牌缺失");
+                _catalogToken = token;
+                _catalogTokenExpiresUtc = DateTime.UtcNow.AddMinutes(30);
+                return token;
+            }
+        }
+
+        private static string DecodeBase64Url(string value)
+        {
+            value = value.Replace('-', '+').Replace('_', '/');
+            return Encoding.UTF8.GetString(Convert.FromBase64String(
+                value.PadRight((value.Length + 3) / 4 * 4, '=')));
+        }
+
+        private static JObject NormalizeTrack(JObject resource)
+        {
+            var attributes = resource?["attributes"] as JObject;
+            if (attributes == null) return null;
+            var id = resource.Value<string>("id") ?? string.Empty;
+            var title = Text(attributes, "name");
+            if (id.Length == 0 || title.Length == 0) return null;
+            var traits = attributes["audioTraits"] as JArray ?? new JArray();
+            var quality = new JObject
+            {
+                ["320k"] = new JObject { ["id"] = id, ["quality"] = "320k" },
+                ["flac"] = new JObject { ["id"] = id, ["quality"] = "flac" }
+            };
+            if (traits.Values<string>().Any(item =>
+                item.Equals("hi-res-lossless", StringComparison.OrdinalIgnoreCase)))
+                quality["hires"] = new JObject { ["id"] = id, ["quality"] = "hires" };
+            var url = Text(attributes, "url");
+            var albumMatch = Regex.Match(url, @"/album/[^/]+/(\d+)");
+            return new JObject
+            {
+                ["songId"] = id,
+                ["songName"] = title,
+                ["artistName"] = Text(attributes, "artistName", "albumArtistName"),
+                ["albumName"] = Text(attributes, "albumName"),
+                ["coverUrl"] = Artwork(attributes),
+                ["durationInMillis"] = attributes.Value<long?>("durationInMillis") ??
+                    attributes.Value<long?>("duration") ?? 0,
+                ["albumId"] = albumMatch.Success ? albumMatch.Groups[1].Value : string.Empty,
+                ["trackNumber"] = attributes.Value<int?>("trackNumber") ?? 0,
+                ["discNumber"] = attributes.Value<int?>("discNumber") ?? 0,
+                ["isrc"] = Text(attributes, "isrc"),
+                ["previewUrl"] = (attributes["previews"] as JArray)?.OfType<JObject>()
+                    .Select(item => item.Value<string>("url")).FirstOrDefault(item => !string.IsNullOrWhiteSpace(item)) ??
+                    string.Empty,
+                ["audioTraits"] = traits,
+                ["quality"] = quality,
+                ["artists"] = new JArray(new JObject
+                {
+                    ["name"] = Text(attributes, "artistName", "albumArtistName")
+                })
+            };
+        }
+
+        private static JObject NormalizeAlbum(JObject resource)
+        {
+            var attributes = resource?["attributes"] as JObject;
+            if (resource == null || attributes == null) return null;
+            return new JObject
+            {
+                ["id"] = resource.Value<string>("id"),
+                ["name"] = Text(attributes, "name"),
+                ["artistName"] = Text(attributes, "artistName"),
+                ["coverUrl"] = Artwork(attributes),
+                ["trackCount"] = attributes.Value<int?>("trackCount") ?? 0,
+                ["audioTraits"] = attributes["audioTraits"]?.DeepClone() ?? new JArray()
+            };
+        }
+
+        private static JObject NormalizeArtist(JObject resource)
+        {
+            var attributes = resource?["attributes"] as JObject;
+            if (resource == null || attributes == null) return null;
+            return new JObject
+            {
+                ["id"] = resource.Value<string>("id"),
+                ["name"] = Text(attributes, "name"),
+                ["coverUrl"] = Artwork(attributes),
+                ["description"] = Text(attributes.SelectToken("editorialNotes") as JObject, "standard")
+            };
+        }
+
+        private static string Artwork(JObject attributes)
+        {
+            var artwork = attributes?["artwork"] as JObject;
+            var url = artwork?.Value<string>("url") ?? string.Empty;
+            return url.Replace("{w}", "600").Replace("{h}", "600");
         }
 
         public static OnlineTrack ParseTrack(JObject item)

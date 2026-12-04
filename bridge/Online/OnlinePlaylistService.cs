@@ -7,7 +7,7 @@ using Newtonsoft.Json.Linq;
 
 namespace LxMusic.Bridge.Online
 {
-    /// <summary>歌单导入：公开分享链接、QQ 号、授权账号歌单。</summary>
+    /// <summary>歌单导入：公开分享链接、QQ 号、酷狗号、授权账号歌单。</summary>
     public sealed class OnlinePlaylistService
     {
         private readonly OnlineMusicRepository _repository;
@@ -17,17 +17,22 @@ namespace LxMusic.Bridge.Online
             _repository = repository ?? throw new ArgumentNullException(nameof(repository));
         }
 
-        /// <summary>解析输入文本（QQ号或分享链接），返回可导入的公开歌单。</summary>
-        public List<OnlineCollection> LookupInput(string input)
+        /// <summary>解析账号或分享链接，返回可导入的公开歌单。</summary>
+        public List<OnlineCollection> LookupInput(string input, OnlinePlatform platform = null)
         {
             var clean = (input ?? string.Empty).Trim();
-            if (clean.Length == 0) throw new InvalidOperationException("请输入 QQ号或公开歌单链接");
-
+            if (platform == OnlinePlatform.Kugou)
+            {
+                var kugouNumber = OnlinePlaylistInputParser.KugouNumber(clean);
+                if (kugouNumber != null) return KugouAccountApi.PublicPlaylists(kugouNumber);
+            }
             var qqNumber = OnlinePlaylistInputParser.QqNumber(clean);
-            if (qqNumber != null) return LookupQqCreatedPlaylists(qqNumber);
+            if (qqNumber != null && platform != OnlinePlatform.Kugou) return LookupQqCreatedPlaylists(qqNumber);
 
             var urls = OnlinePlaylistInputParser.ExtractUrls(clean);
-            if (urls.Count == 0) throw new InvalidOperationException("请输入 QQ号或公开歌单链接");
+            if (urls.Count == 0) throw new InvalidOperationException(platform == OnlinePlatform.Kugou
+                ? "请输入数字酷狗号，或粘贴酷狗公开歌单及“我喜欢”的分享链接"
+                : "请输入 QQ号或公开歌单链接");
 
             var targets = new List<OnlinePlaylistTarget>();
             foreach (var url in urls)
@@ -36,11 +41,14 @@ namespace LxMusic.Bridge.Online
                 try { target = OnlinePlaylistInputParser.ParseUrl(url) ?? ResolveLink(url); }
                 catch { target = null; }
                 if (target == null) continue;
+                if (platform != null && target.Platform != platform) continue;
                 if (targets.Any(t => t.Platform.Id == target.Platform.Id && t.Id == target.Id)) continue;
                 targets.Add(target);
             }
             if (targets.Count == 0)
-                throw new InvalidOperationException("没有识别到可导入的公开歌单，请确认链接完整（支持 QQ音乐 / 酷狗 / 网易云歌单分享链接或短链）");
+                throw new InvalidOperationException(platform == OnlinePlatform.Kugou
+                    ? "没有识别到酷狗公开歌单，请复制完整的歌单分享链接后重试"
+                    : "没有识别到可导入的公开歌单，请确认链接完整（支持 QQ音乐 / 酷狗 / 网易云歌单分享链接或短链）");
 
             var result = new List<OnlineCollection>();
             var problems = new List<string>();
@@ -70,11 +78,13 @@ namespace LxMusic.Bridge.Online
                 return OnlineCatalogBrowser.RankingTracks(collection, page);
             if (collection.Kind == OnlineCollectionKind.Category)
                 throw new InvalidOperationException("请先选择分类中的歌单");
+            if (ReferenceEquals(collection.Platform, OnlinePlatform.Kugou))
+                return (collection.Id ?? string.Empty).StartsWith("account:", StringComparison.Ordinal)
+                    ? KugouAccountApi.Tracks(collection, _repository.Accounts.Account(OnlinePlatform.Kugou), page)
+                    : KugouPlaylistApi.Tracks(collection, page);
             var cookie = _repository.Accounts.Account(collection.Platform)?.Cookie ?? string.Empty;
             OnlineSearchPage result;
-            if (ReferenceEquals(collection.Platform, OnlinePlatform.Kugou))
-                result = KugouPlaylistApi.Tracks(collection, page);
-            else if (ReferenceEquals(collection.Platform, OnlinePlatform.Netease))
+            if (ReferenceEquals(collection.Platform, OnlinePlatform.Netease))
                 result = NeteasePlaylistLoader.Tracks(collection.Id, page, cookie);
             else if (ReferenceEquals(collection.Platform, OnlinePlatform.Kuwo))
                 result = OnlineCatalogBrowser.KuwoPlaylistTracks(collection, page);
@@ -83,10 +93,32 @@ namespace LxMusic.Bridge.Online
             return result;
         }
 
-        /// <summary>读取已授权账号的歌单（QQ / 网易云）。</summary>
+        internal OnlineSearchPage AllTracks(OnlineCollection collection, Func<int, OnlineSearchPage> readPage = null)
+        {
+            readPage = readPage ?? (number => Tracks(collection, number));
+            var tracks = new List<OnlineTrack>();
+            var pages = new HashSet<string>(StringComparer.Ordinal);
+            // shortcut: cap at 1000 pages, add resumable browsing if larger playlists are needed.
+            for (var number = 1; number <= 1000; number++)
+            {
+                var page = readPage(number) ?? throw new InvalidOperationException("无法读取歌单歌曲");
+                if (page.Tracks.Count > 0)
+                {
+                    var fingerprint = TextUtil.Md5Hex(string.Join("\n", page.Tracks.Select(track => track.Platform.Id + ":" + track.Id)));
+                    if (!pages.Add(fingerprint)) throw new InvalidOperationException("歌单接口重复返回同一页，已停止读取，请稍后重试");
+                    tracks.AddRange(page.Tracks);
+                }
+                if (!page.HasNext) return new OnlineSearchPage { Tracks = tracks, Total = tracks.Count, TotalKnown = true };
+                if (page.Tracks.Count == 0) throw new InvalidOperationException("歌单尚未读完但接口返回空页，请稍后重试");
+            }
+            throw new InvalidOperationException("歌单页数超过读取上限，已停止读取");
+        }
+
+        /// <summary>读取已授权账号的歌单（QQ / 酷狗 / 网易云）。</summary>
         public List<OnlineCollection> AccountPlaylists(OnlinePlatform platform)
         {
             var account = _repository.Accounts.Account(platform);
+            if (ReferenceEquals(platform, OnlinePlatform.Kugou)) return KugouAccountApi.Playlists(account);
             if (account == null) throw new InvalidOperationException("请先在“账号授权”中授权" + platform.Label + "账号");
             if (ReferenceEquals(platform, OnlinePlatform.Netease))
                 return NeteasePlaylistLoader.UserPlaylists(account.Summary.UserId, account.Cookie);
@@ -101,7 +133,7 @@ namespace LxMusic.Bridge.Online
                 return LookupQqCreatedPlaylists(userId, account.Summary.DisplayName, true)
                     .GroupBy(c => c.Id).Select(g => g.First()).ToList();
             }
-            throw new InvalidOperationException("酷狗音乐暂不支持读取授权账号歌单，请改用歌单链接导入");
+            throw new InvalidOperationException("此平台暂不支持读取授权账号歌单，请改用歌单链接导入");
         }
 
         private OnlinePlaylistTarget ResolveLink(string url)
@@ -118,6 +150,12 @@ namespace LxMusic.Bridge.Online
             {
                 var target = OnlinePlaylistInputParser.ParseUrl(candidate);
                 if (target != null) return target;
+            }
+            if (Uri.TryCreate(response.FinalUrl, UriKind.Absolute, out var finalUrl) &&
+                (finalUrl.Host == "kugou.com" || finalUrl.Host.EndsWith(".kugou.com", StringComparison.OrdinalIgnoreCase)))
+            {
+                var id = KugouPlaylistApi.SharePageId(response.Body);
+                if (id != null) return new OnlinePlaylistTarget { Platform = OnlinePlatform.Kugou, Id = id };
             }
             throw new InvalidOperationException("无法从链接中识别公开歌单，请确认链接完整");
         }

@@ -7,6 +7,7 @@ namespace LxMusic.Bridge.Online
 {
     internal static class Bootstrap
     {
+        [STAThread]
         private static int Main(string[] args)
         {
             AppDomain.CurrentDomain.AssemblyResolve += ResolveDependency;

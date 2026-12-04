@@ -1,23 +1,23 @@
 {
-  "tag_name": "v0.1.21",
-  "html_url": "https://github.com/lumiliya2009/foo_lxmusic/releases/tag/v0.1.21",
+  "tag_name": "v0.1.25",
+  "html_url": "https://github.com/lumiliya2009/foo_lxmusic/releases/tag/v0.1.25",
   "draft": false,
   "prerelease": false,
-  "changelog": "- 修复 ikun 音源无法更新到 v3 的问题。\n- 兼容 v3 新脚本，修复初始化超时，确保更新后可以正常播放。\n- 修复音源更新失败只显示更新提示的问题，保留原脚本并显示失败原因。",
+  "changelog": "- 合并泡泡堂（xq1666）的酷狗歌单导入、扫码登录、账号歌单分页和歌词复制功能。\n- 修复因ikun更新后所出现的一系列播放问题\n- 其他问题改进。",
   "assets": [
     {
-      "name": "foo_lxmusic-0.1.21-fb1-x86.fb2k-component",
-      "size": 2060321,
+      "name": "foo_lxmusic-0.1.25-fb1-x86.fb2k-component",
+      "size": 2079995,
       "state": "uploaded",
-      "browser_download_url": "https://github.com/lumiliya2009/foo_lxmusic/releases/download/v0.1.21/foo_lxmusic-0.1.21-fb1-x86.fb2k-component",
-      "digest": "sha256:2ad3bf961ed7ed5100737ef69efafc9bb4733c1090bd52144042512d56cbe32c"
+      "browser_download_url": "https://github.com/lumiliya2009/foo_lxmusic/releases/download/v0.1.25/foo_lxmusic-0.1.25-fb1-x86.fb2k-component",
+      "digest": "sha256:cc30b829a51484ce4e3a3bc12284a6f9aa4e18ac5baea5a81a5fbb95e965c136"
     },
     {
-      "name": "foo_lxmusic-0.1.21-fb2-x64.fb2k-component",
-      "size": 2092543,
+      "name": "foo_lxmusic-0.1.25-fb2-x64.fb2k-component",
+      "size": 2112350,
       "state": "uploaded",
-      "browser_download_url": "https://github.com/lumiliya2009/foo_lxmusic/releases/download/v0.1.21/foo_lxmusic-0.1.21-fb2-x64.fb2k-component",
-      "digest": "sha256:0be754017eb1506d23e6f0e5f1e3bcdc1d32e5ce117cfd6c22b50a968b388278"
+      "browser_download_url": "https://github.com/lumiliya2009/foo_lxmusic/releases/download/v0.1.25/foo_lxmusic-0.1.25-fb2-x64.fb2k-component",
+      "digest": "sha256:c95197a953732bec94e75b39b310a36629082fefa0486055c2e453ee74d47a0b"
     }
   ]
 }
