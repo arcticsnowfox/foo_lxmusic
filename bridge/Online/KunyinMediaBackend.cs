@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using Newtonsoft.Json.Linq;
 
 namespace LxMusic.Bridge.Online
@@ -15,6 +16,10 @@ namespace LxMusic.Bridge.Online
     /// </summary>
     internal static class KunyinMediaBackend
     {
+        private const int MaxRateLimitAttempts = 4;
+        private static readonly SemaphoreSlim ApiGate = new SemaphoreSlim(1, 1);
+        private static readonly object ApiClockSync = new object();
+        private static DateTime _lastApiStartedUtc = DateTime.MinValue;
         private static readonly Regex ApiUrlPattern = new Regex(
             @"(?im)^\s*(?:const|let|var)\s+API_URL\s*=\s*[""']([^""']+)[""']",
             RegexOptions.CultureInvariant | RegexOptions.Compiled);
@@ -99,7 +104,8 @@ namespace LxMusic.Bridge.Online
                 ["quality"] = QualityId(quality),
                 ["authst"] = endpoints.Key
             };
-            var response = OnlineHttp.Execute(
+            var bytes = Encoding.UTF8.GetBytes(body.ToString(Newtonsoft.Json.Formatting.None));
+            return RequestMediaWithSender(body, () => OnlineHttp.Execute(
                 endpoints.Origin + "/app/getUrl",
                 method: "POST",
                 headers: new Dictionary<string, string>
@@ -109,20 +115,80 @@ namespace LxMusic.Bridge.Online
                     ["Accept-Encoding"] = "gzip",
                     ["User-Agent"] = "okhttp/5.5.1"
                 },
-                body: Encoding.UTF8.GetBytes(body.ToString(Newtonsoft.Json.Formatting.None)),
+                body: bytes,
                 timeoutMs: 45000,
                 maxBytes: 1024 * 1024,
-                useSystemProxy: true);
-            if (!response.Ok) throw new InvalidOperationException("ikun 播放接口 HTTP " + response.StatusCode);
-            JObject root;
-            try { root = JObject.Parse(response.Body.TrimStart('\uFEFF')); }
-            catch (Exception ex) { throw new InvalidOperationException("ikun 播放接口响应无效", ex); }
-            var code = root.Value<int?> ("code") ?? 0;
-            if (code == 401 || code == 403)
-                throw new InvalidOperationException("ikun 卡密无效或已过期");
-            if (code != 200)
-                throw new InvalidOperationException("ikun 播放接口未能获取地址");
-            return root;
+                useSystemProxy: true));
+        }
+
+        internal static JObject RequestMediaWithSender(JObject body, Func<OnlineHttpResponse> send)
+        {
+            ApiGate.Wait();
+            try
+            {
+                OnlineHttpResponse response = null;
+                JObject root = null;
+                for (var attempt = 0; attempt < MaxRateLimitAttempts; attempt++)
+                {
+                    WaitForApiInterval();
+                    response = send();
+                    root = null;
+                    if (response.Ok)
+                    {
+                        try { root = JObject.Parse(response.Body.TrimStart('\uFEFF')); }
+                        catch (Exception ex) { throw new InvalidOperationException("ikun 播放接口响应无效", ex); }
+                    }
+
+                    if (!IsRateLimited(response, root))
+                        break;
+                    if (attempt + 1 >= MaxRateLimitAttempts)
+                        throw new InvalidOperationException("ikun 播放接口请求过于频繁，已自动等待并重试");
+                    Thread.Sleep(RetryDelay(response, attempt));
+                }
+
+                if (!response.Ok)
+                    throw new InvalidOperationException("ikun 播放接口 HTTP " + response.StatusCode);
+                var code = root.Value<int?> ("code") ?? 0;
+                if (code == 401 || code == 403)
+                    throw new InvalidOperationException("ikun 卡密无效或已过期");
+                if (code != 200)
+                    throw new InvalidOperationException("ikun 播放接口未能获取地址");
+                return root;
+            }
+            finally
+            {
+                ApiGate.Release();
+            }
+        }
+
+        private static void WaitForApiInterval()
+        {
+            lock (ApiClockSync)
+            {
+                var next = _lastApiStartedUtc + TimeSpan.FromMilliseconds(150);
+                var wait = next - DateTime.UtcNow;
+                if (wait > TimeSpan.Zero) Thread.Sleep(wait);
+                _lastApiStartedUtc = DateTime.UtcNow;
+            }
+        }
+
+        private static bool IsRateLimited(OnlineHttpResponse response, JObject root)
+        {
+            if (response.StatusCode == 429) return true;
+            var message = root?.Value<string>("message") ?? response.Body ?? string.Empty;
+            return message.IndexOf("频繁", StringComparison.Ordinal) >= 0 ||
+                message.IndexOf("Too Many", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                message.IndexOf("rate limit", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static TimeSpan RetryDelay(OnlineHttpResponse response, int attempt)
+        {
+            string retryAfter;
+            if (response.Headers.TryGetValue("Retry-After", out retryAfter) &&
+                int.TryParse(retryAfter, out var seconds) && seconds > 0)
+                return TimeSpan.FromSeconds(Math.Min(20, seconds));
+            var milliseconds = Math.Min(8000, 500 * (1 << Math.Min(attempt, 4)));
+            return TimeSpan.FromMilliseconds(milliseconds);
         }
 
         private static bool IsKunyinSource(OnlineSourceState source, StoredOnlineSource stored)
@@ -186,16 +252,24 @@ namespace LxMusic.Bridge.Online
                 .FirstOrDefault();
             if (existing != null && new FileInfo(existing).Length > 1024) return existing;
 
-            var response = OnlineHttp.Execute(
-                OnlineHttp.ValidatePublicHttpUrl(url),
-                headers: new Dictionary<string, string>
-                {
-                    ["Accept"] = "*/*",
-                    ["User-Agent"] = "okhttp/5.5.1"
-                },
-                timeoutMs: 60000,
-                maxBytes: 32 * 1024 * 1024,
-                useSystemProxy: true);
+            OnlineHttpResponse response = null;
+            for (var attempt = 0; attempt < MaxRateLimitAttempts; attempt++)
+            {
+                response = OnlineHttp.Execute(
+                    OnlineHttp.ValidatePublicHttpUrl(url),
+                    headers: new Dictionary<string, string>
+                    {
+                        ["Accept"] = "*/*",
+                        ["User-Agent"] = "okhttp/5.5.1"
+                    },
+                    timeoutMs: 60000,
+                    maxBytes: 32 * 1024 * 1024,
+                    useSystemProxy: true);
+                if (!IsRateLimited(response, null)) break;
+                if (attempt + 1 >= MaxRateLimitAttempts)
+                    throw new InvalidOperationException("QQ Music 加密音频请求过于频繁，已自动等待并重试");
+                Thread.Sleep(RetryDelay(response, attempt));
+            }
             if (!response.Ok) throw new InvalidOperationException("QQ Music 加密音频下载失败 HTTP " + response.StatusCode);
             if (response.BodyBytes.Length < 16) throw new InvalidOperationException("QQ Music 加密音频为空");
             var decrypted = new MflacCrypto(ekey).Decrypt(response.BodyBytes);

@@ -1,23 +1,23 @@
 {
-  "tag_name": "v0.1.24",
-  "html_url": "https://github.com/lumiliya2009/foo_lxmusic/releases/tag/v0.1.24",
+  "tag_name": "v0.1.25",
+  "html_url": "https://github.com/lumiliya2009/foo_lxmusic/releases/tag/v0.1.25",
   "draft": false,
   "prerelease": false,
   "changelog": "- 合并泡泡堂（xq1666）的酷狗歌单导入、扫码登录、账号歌单分页和歌词复制功能。\n- 修复因ikun更新后所出现的一系列播放问题\n- 其他问题改进。",
   "assets": [
     {
-      "name": "foo_lxmusic-0.1.24-fb1-x86.fb2k-component",
-      "size": 2079069,
+      "name": "foo_lxmusic-0.1.25-fb1-x86.fb2k-component",
+      "size": 2079995,
       "state": "uploaded",
-      "browser_download_url": "https://github.com/lumiliya2009/foo_lxmusic/releases/download/v0.1.24/foo_lxmusic-0.1.24-fb1-x86.fb2k-component",
-      "digest": "sha256:5d70d388a34920f133e5c9c2503284245a2a8b236806e81704e4e88e5dd4f0d0"
+      "browser_download_url": "https://github.com/lumiliya2009/foo_lxmusic/releases/download/v0.1.25/foo_lxmusic-0.1.25-fb1-x86.fb2k-component",
+      "digest": "sha256:cc30b829a51484ce4e3a3bc12284a6f9aa4e18ac5baea5a81a5fbb95e965c136"
     },
     {
-      "name": "foo_lxmusic-0.1.24-fb2-x64.fb2k-component",
-      "size": 2111421,
+      "name": "foo_lxmusic-0.1.25-fb2-x64.fb2k-component",
+      "size": 2112350,
       "state": "uploaded",
-      "browser_download_url": "https://github.com/lumiliya2009/foo_lxmusic/releases/download/v0.1.24/foo_lxmusic-0.1.24-fb2-x64.fb2k-component",
-      "digest": "sha256:7eff385407ca2415149093af57fdffb4f79216bcfb3efd883227920311146bd7"
+      "browser_download_url": "https://github.com/lumiliya2009/foo_lxmusic/releases/download/v0.1.25/foo_lxmusic-0.1.25-fb2-x64.fb2k-component",
+      "digest": "sha256:c95197a953732bec94e75b39b310a36629082fefa0486055c2e453ee74d47a0b"
     }
   ]
 }

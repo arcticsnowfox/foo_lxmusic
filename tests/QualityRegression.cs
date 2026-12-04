@@ -6,6 +6,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
 using LxMusic.Bridge.Online;
@@ -129,6 +130,39 @@ static class QualityRegression
         };
         Check(Program.SearchQualityForTrack(appleLosslessOnly, "flac") == "flac",
             "Apple search ignored its only declared quality");
+    }
+
+    static void TestKunyinRateLimit()
+    {
+        var requests = 0;
+        var starts = new List<long>();
+        var clock = Stopwatch.StartNew();
+        Func<OnlineHttpResponse> send = () =>
+        {
+            var count = Interlocked.Increment(ref requests);
+            lock (starts) starts.Add(clock.ElapsedMilliseconds);
+            Thread.Sleep(20);
+            var body = count <= 2
+                ? "{\"code\":429,\"message\":\"请求过于频繁\"}"
+                : "{\"code\":200,\"url\":\"https://fixture.invalid/audio.flac\",\"quality\":\"320k\"}";
+            return new OnlineHttpResponse
+            {
+                StatusCode = count <= 2 ? 429 : 200,
+                Body = body,
+                Headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["Retry-After"] = "0"
+                }
+            };
+        };
+        var calls = Enumerable.Range(0, 6).Select(index => Task.Run(() =>
+            KunyinMediaBackend.RequestMediaWithSender(new JObject(), send))).ToArray();
+        if (!Task.WaitAll(calls, TimeSpan.FromSeconds(15))) throw new Exception("Kunyin rate-limit test timed out");
+        Check(calls.All(task => (string)task.Result["url"] == "https://fixture.invalid/audio.flac"),
+            "rate-limited Kunyin requests did not recover");
+        Check(requests == 8, "Kunyin 429 responses were not retried exactly twice");
+        Check(starts.Zip(starts.Skip(1), (left, right) => right - left).All(delta => delta >= 100),
+            "Kunyin API requests exceeded the burst limit");
     }
 
     static void TestConsole()
@@ -849,6 +883,7 @@ lx.send(lx.EVENT_NAMES.inited,{sources:{wy:{type:'music',actions:['musicUrl'],qu
             Check(Bridge("status").Code == 0, "standalone embedded bridge could not start");
             TestConsole();
             TestOrdering();
+            TestKunyinRateLimit();
             checks += AppleQualityRegression.Run();
             checks += ArtistNavigationRegression.Run();
             checks += KugouPlaylistRegression.Run(profile);
